@@ -1,69 +1,217 @@
 # EchoBrain
 
-EchoBrain 是 MIT 授權的 Discord 機器人，支援繁體中文、English、日本語。音樂使用 Nextcord 3.2.0 的 DAVE 語音路徑與 FFmpeg Opus。歌單與語系保存在 SQLite。播放進度、候播與播放歷史只留在記憶體。另可啟用 AI 工作區、圖片、郵件、私有筆記及開發狀態查詢。
+🌐 **English** | [繁體中文](docs/README.zh-TW.md) | [日本語](docs/README.ja.md)
 
-## 本機啟動
+**EchoBrain** is an MIT-licensed, self-hosted Discord bot built with Python and Nextcord 3.2.0. It combines a native-embed Discord music player (with DAVE end-to-end encrypted voice and FFmpeg Opus) with five opt-in Milestone 2 productivity modules: multi-provider AI thread workspaces, Google Nano Banana image generation/editing, an owner-only SMTP/IMAP DM mail bridge, a private `#inbox` second brain with offline/ONNX `/recall`, and a read-only Orca dev bridge—all backed by SQLite and trilingual i18n (`zh-TW`, `en-US`, `ja`).
 
-準備 Python 3.12 或 3.13、含 libopus 的 FFmpeg 和 ffprobe，並讓它們可由 PATH 執行。要播放 YouTube，另裝 Deno 2.6 或更新版本。安裝時會一併取得 yt-dlp 的預設相依套件及 EJS。建議先用 Python 3.12。
+## Highlights
 
-在專案根目錄建立虛擬環境。Windows PowerShell 使用以下指令。
+- **Secure by Default**: All five Milestone 2 modules (`ai`, `image`, `dotmail`, `knowledge`, `dev_bridge`) are disabled (`false`) out of the box. Hardened Docker Compose setup runs as non-root (`10001:10001`) with a read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges`, and zero inbound ports.
+- **Native Discord Music Panel**: Interactive persistent embed controls for YouTube, Bilibili, and guild-isolated local audio over Nextcord 3.2.0's DAVE voice path.
+- **Multi-AI Workspaces**: Opt-in Discord thread and owner DM workspaces powered by LiteLLM (`OpenAI`, `Gemini`, `Claude`, `DeepSeek`, `Ollama`) with streaming previews, version history, persona prompts, and Markdown export.
+- **Google Nano Banana Imaging**: `/image generate` and `/image edit` via `google-genai` with aspect-ratio selection and 10-minute interactive iteration controls.
+- **Owner DM Mail Bridge (`dotmail`)**: Explicit-consent SMTP/IMAP bridge for the bot owner's DM with one-off sends, toggleable auto-forwarding, and IMAP alert cards.
+- **Private Second Brain (`knowledge`)**: Private `#inbox` auto-indexing with `/recall` powered by SQLite FTS5 + local sparse vectors, plus optional offline ONNX semantic embeddings.
+- **Trilingual i18n (`lang`)**: Full UI and slash-command localization in Traditional Chinese (`zh-TW`), English (`en-US`), and Japanese (`ja`) with independent personal and server preferences.
+
+---
+
+## Feature Modules Overview
+
+### Core Modules (Always Enabled)
+
+#### 1. Music (`music`)
+Plays audio over Nextcord 3.2.0 DAVE voice + FFmpeg Opus. Playlists and language preferences persist in SQLite; playback progress, queue, and history stay in memory.
+
+| Command | Usage |
+| --- | --- |
+| `/play` | Enqueue a guild-local track name or a single HTTPS YouTube / Bilibili video URL. |
+| `/search` | Search YouTube with a 1–120 character query and pick from an ephemeral menu (up to 10 results). |
+| `/panel` | Post a new shared control panel in the current text channel (disables the previous panel). Use after restarts to recreate the panel. |
+| `/playlist` | `list` playlists, `save` current track + queue, `load` sequentially, or `delete` a playlist (`name` required except for `list`; `delete` requires **Manage Server**). |
+| `/leave` | Confirm privately to clear the queue, disconnect from voice, and release resources. |
+
+- **Panel Controls (Row 1)**: `⏮` Previous, `⏯` Pause/Resume, `⏭` Skip, `🔁`/`🔂` Repeat (Off / One / All), `⏹` Stop & Clear (with confirmation).
+- **Panel Controls (Row 2)**: `📜` Queue (ephemeral, 5 tracks/page, jump or remove), `🔀` Shuffle, `🔉`/`🔊` Volume (0–150% in 10% steps; restarts Opus encoding from the current position), `✨` AI Mood (when `ENABLE_AI=true`, suggests 1–5 tracks via the default AI model and previews YouTube results before adding).
+- **Voice & Lifecycle Rules**: All music controls require being in the same voice channel as the bot. Panels refresh on state changes and every ~15 seconds; ephemeral menus expire after ~90 seconds. The bot disconnects automatically after ~2 minutes of idle time or when the last human listener leaves.
+- **Supported Sources & Media Limits**:
+  - **YouTube**: `watch`, `shorts`, and `youtu.be` URLs (requires Deno 2.6+ for `yt-dlp` EJS).
+  - **Bilibili**: `BV` and `av` video URLs (multi-part `?p=` parameters and short links are rejected).
+  - **Local Audio**: Direct files inside `MEDIA_DIR/<GUILD_ID>/` only. Filenames must use 1–64 ASCII alphanumeric, `_`, or `-` characters with lowercase `.wav`, `.mp3`, `.flac`, `.ogg`, `.opus`, or `.m4a`. Duplicate stems across formats, symlinks, hardlinks, empty files, and paths are rejected.
+  - **Safety Limits**: Max 64 MiB and 900 seconds per track (verified via `ffprobe`). Online audio downloads to a per-playback temporary directory and is cleaned up on completion, skip, failure, or disconnect. Up to 12 playlists per guild (name 1–32 chars, max 96,000 bytes, no overwrite), 20 tracks per queue/playlist, and 30 tracks in history.
+
+#### 2. Localization (`lang`)
+| Command | Usage |
+| --- | --- |
+| `/lang` | Set `scope` (`personal` or `server`) and `language` (`zh-TW`, `en-US`, `ja`). `server` requires **Manage Server**. |
+
+Shared panels use the server locale. Ephemeral interactions resolve in order: personal preference → server locale → `DEFAULT_LOCALE` (default `zh-TW`). Personal preferences follow the user across servers.
+
+---
+
+### Optional Milestone 2 Modules (Disabled by Default)
+
+Enable only what you need via environment variables. All five flags default to `false`.
+
+#### 3. Multi-AI Thread Workspaces (`ai`)
+Set `ENABLE_AI=true` and `AI_MODEL` to one of the aliases below. Cloud models appear in menus only when their corresponding API key is set.
+
+| Alias | Model Env Var (Default) | Connection / Key Env Var |
+| --- | --- | --- |
+| `OpenAI` | `OPENAI_MODEL` (`gpt-4o-mini`) | `OPENAI_API_KEY` |
+| `Gemini` | `GEMINI_MODEL` (`gemini-2.5-flash`) | `GEMINI_API_KEY` |
+| `Claude` | `CLAUDE_MODEL` (`claude-sonnet-4-5`) | `ANTHROPIC_API_KEY` |
+| `DeepSeek` | `DEEPSEEK_MODEL` (`deepseek-chat`) | `DEEPSEEK_API_KEY` |
+| `Ollama` | `OLLAMA_MODEL` (`llama3.2`) | `OLLAMA_URL` (`http://127.0.0.1:11434`) |
+
+- **Command**: `/workspace` — runnable inside a thread by the thread creator or a member with **Manage Threads**, or in the bot's 1-on-1 DM by `OWNER_DISCORD_ID`.
+- **Pinned Card Controls**: Switch model, edit system persona, export conversation as `conversation.md`, clear context (keeps Discord messages intact), or archive the workspace.
+- **Reply Controls**: Retry with the same model, retry with another model, browse versions (`◀`/`▶`), and download the latest turn as Markdown. Estimated token counts are marked with `~` when a provider omits usage.
+- **Privacy Notice**: Once enabled in a thread, messages from all members who can read and post in that thread are sent along with the persona and up to 20 recent turns to the selected model. Inform thread participants beforehand.
+
+#### 4. Google Nano Banana Image Generation (`image`)
+Set `ENABLE_IMAGE=true`, `GEMINI_API_KEY`, and `IMAGE_MODEL` (default `gemini-2.5-flash-image`).
+
+| Command | Usage |
+| --- | --- |
+| `/image generate` | Generate image(s) from a `prompt` (1–1500 chars) and optional `ratio` (`1:1`, `16:9`, `9:16`, `4:3`, `3:4`). |
+| `/image edit` | Edit an uploaded static `attachment` (PNG, JPEG, or WebP; max 8 MiB and 20 MP) with a `prompt` and optional `ratio`. |
+
+Results are posted publicly in the guild channel (up to 4 images, max 8 MiB combined). For 10 minutes, the original requester can generate variants, rewrite the prompt, change aspect ratio, or open the original attachment URL.
+
+#### 5. Owner DM Mail Bridge (`dotmail`)
+Set `DOTMAIL_ENABLED=true`, `OWNER_DISCORD_ID`, `GPT_EMAIL`, `GPT_APP_PASSWORD` (app password), `DOT_TARGET_EMAIL`, `DOT_SUBJECT` (default `[Dot]`), `SMTP_HOST` (implicit TLS port 465), and `IMAP_HOST` (implicit TLS port 993).
+
+**Auto-forwarding is OFF by default.** All operations are restricted to `OWNER_DISCORD_ID` in a 1-on-1 DM with the bot:
+
+| Command / Trigger | Usage |
+| --- | --- |
+| `/dot` or `dot:<text>` | Send a one-off email (1–4000 chars). The `dot:` prefix is reserved and never forwarded to AI even when mail is disabled. |
+| `/dotbind` | Check binding status and confirm within 90 seconds to bind/unbind DM auto-forwarding. |
+
+- When bound, DM AI is paused and plain text/reply messages are forwarded automatically (ignoring attachments, blanks, bots, webhooks, system events, and command prefixes `/`, `／`, `!`, `.`, `?`). Binding persists in SQLite and resets if mail settings or owner change.
+- Outbound SMTP is never auto-retried on ambiguous errors—check your Sent folder before resending.
+- Inbound IMAP polls `INBOX` read-only every 60 seconds (up to 20 matching messages < 1 MiB per batch) for emails from `DOT_TARGET_EMAIL` whose subject starts with `DOT_SUBJECT` (with optional `Re:`). Alerts include **Quick Reply** (always sends to `DOT_TARGET_EMAIL`, ignoring `Reply-To`), **Mark Done**, and **Snooze 15m** buttons, with up to 3 DM delivery retries.
+
+#### 6. Private Second Brain (`knowledge`)
+Set `ENABLE_KNOWLEDGE=true`, `INBOX_GUILD_ID`, and `INBOX_CHANNEL_ID`.
+
+| Command | Usage |
+| --- | --- |
+| `/recall` | Search indexed notes in the private inbox channel (`query` 1–120 chars) and return up to 5 ephemeral jump links. |
+
+- The target channel must be a private text channel where `@everyone` cannot view it. New messages, edits, and deletions are indexed automatically while the bot is online.
+- Only members with **View Channel** and **Read Message History** in that channel can run `/recall`. Each hit is verified against live Discord messages before display.
+- **Offline Hybrid Search**: Ranks results using SQLite FTS5 + local word and character 3-gram sparse cosine similarity (no external API required).
+- **Optional Local ONNX Semantic Search**: Install the `embedding` extra (`pip install ".[embedding]"` or Docker `--build-arg INSTALL_EMBEDDING=true`) and point `KNOWLEDGE_EMBEDDING_DIR` to a trusted local absolute directory containing `model.onnx` and `tokenizer.json` (CPU, max 256 tokens, never auto-downloads). Vectors are cached in SQLite; if inference fails, queries fall back to offline FTS5 + sparse search automatically.
+
+#### 7. Optional Orca Dev Bridge (`dev_bridge`)
+Set `DEV_BRIDGE_ENABLED=true`, `OWNER_DISCORD_ID`, and `DEV_WORKSPACE` (an absolute, non-symlink directory path). Optionally set `ORCA_CLI_COMMAND` to the absolute path of the Orca CLI if it is not on `PATH` (`orca.exe` on Windows, `orca-ide` on Linux/macOS).
+
+| Command | Usage |
+| --- | --- |
+| `/dev` | Owner DM only, no arguments. Runs read-only `worktree show` (5s timeout) and returns workspace state, archived status, and child count. |
+
+Only timestamps, operation names, and status codes are logged to the SQLite `audit` table. The default Docker image does not include the Orca CLI.
+
+---
+
+## Quick Start
+
+### Discord Bot Setup
+1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
+2. Invite the bot with scopes `bot` and `applications.commands`, granting **View Channels**, **Send Messages**, **Embed Links**, **Connect**, and **Speak**.
+3. Core music uses only **Guilds** and **Voice States** intents. If you enable `ENABLE_AI` or `ENABLE_KNOWLEDGE`, turn on **Message Content Intent** in the Developer Portal and grant **Read Message History**, **Send Messages in Threads**, **Manage Messages** (for pinning), **Manage Threads**, and **Attach Files** as needed.
+4. Use Discord's server **Integrations** permissions to restrict who can run paid AI/image slash commands.
+
+### Option A: Docker Compose (Recommended for NAS / Production)
+
+```sh
+cp .env.example .env
+# Edit .env and set DISCORD_TOKEN (plus any optional M2 flags)
+mkdir -p data media
+
+# Validate config and build
+docker compose config --quiet
+docker compose build
+docker compose run --rm --no-deps echobrain python -m echobrain --help
+
+# Start in background
+docker compose up -d
+docker compose ps
+```
+
+To include optional local ONNX embeddings in the container:
+
+```sh
+docker compose build --build-arg INSTALL_EMBEDDING=true
+```
+
+### Option B: Local Setup with `uv` or `venv`
+
+**Prerequisites**: Python 3.12 or 3.13 (3.12 recommended), FFmpeg (with `libopus`) and `ffprobe` on `PATH`, and Deno 2.6+ for YouTube playback.
+
+#### Using `uv`
+
+```sh
+uv venv --python 3.12
+uv pip install ".[test]"          # or "." for runtime only, ".[embedding]" for ONNX
+cp .env.example .env              # Windows PowerShell: Copy-Item .env.example .env
+```
+
+#### Using standard `venv` + `pip`
 
 ```powershell
+# Windows PowerShell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install ".[test]"
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-ffmpeg -version
-ffprobe -version
 ```
 
-Linux 或 macOS 可用以下指令。
-
 ```sh
+# Linux / macOS
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install ".[test]"
 cp -n .env.example .env
 ```
 
-1. 在 Discord Developer Portal 建立應用程式與 bot。以 `bot`、`applications.commands` 安裝至伺服器，授予檢視頻道、傳送訊息、嵌入連結、連接、說話權限。程式使用 Guilds 與 Voice States intents。請選一般語音頻道。
-2. 透過私有部署環境提供 `DISCORD_TOKEN`，或在本機受限的 `.env` 設定。環境變數優先。不要在指令列、紀錄、截圖、版本庫或映像保存憑證。不要將 `.env` 或 `data/` 分享給他人。
-3. 可選擇先產生八秒合成測試音。將下方的 `GUILD_ID` 替換為伺服器的數字 ID。此命令不登入、不讀取 .env，也不覆寫既有檔案。
-4. 從根目錄啟動。等全域指令同步後加入語音頻道，使用 `/play source:demo`。Discord 會依用戶端語系翻譯指令與參數名稱。
+#### Generate an Offline Demo Track & Run
+
+Replace `GUILD_ID` with your Discord server's numeric ID. `--demo` runs offline without logging in or reading `.env`:
 
 ```sh
 python -m echobrain --demo media/GUILD_ID/demo.wav
 python -m echobrain
 ```
 
-Windows 未啟用虛擬環境時將 `python` 換成 `.\.venv\Scripts\python`。也可以使用安裝後的 `echobrain` 指令。
+*(You can also run the installed `echobrain` entry point or `uv run echobrain`.)* Once global slash commands sync, join a voice channel and test with `/play source:demo`.
 
-## 操作
+---
 
-| 指令 | 用法 |
-| --- | --- |
-| `/lang` | 選 personal 或 server 和語言。設定 server 需要「管理伺服器」權限。 |
-| `/play` | 加入本機名稱、單支 YouTube 或 Bilibili HTTPS 影片網址。 |
-| `/search` | 送出 1–120 字關鍵字給 YouTube。從私人選單選擇後才加入，最多顯示十項。 |
-| `/panel` | 在目前文字頻道建立共用面板，舊面板停用。重啟後可用此指令重新建立。 |
-| `/playlist` | list 列出、save 儲存目前與候播曲目、load 依序加入、delete 刪除。除了 list 都需要名稱。刪除需要管理伺服器權限。 |
-| `/leave` | 私下確認後清空、斷線並回收資源。 |
+## Key Environment Variables & Safe Defaults
 
-音樂操作限同語音頻道成員。共用面板使用伺服器語系，私人互動依序採用個人偏好、伺服器設定、`DEFAULT_LOCALE`（預設 `zh-TW`，另有 `en-US`、`ja`）。伺服器設定和個人設定彼此獨立。個人設定隨使用者跨伺服器套用。
+See [`.env.example`](.env.example) for the complete template. Environment variables always take precedence over `.env`. Never commit `.env`, `data/`, or credentials to version control.
 
-- 第一列可回上一首、暫停或繼續、跳曲、切換循環（關、單曲、全部）、確認停止清空。停止後可以重新點歌。
-- 第二列可私下檢視佇列（每頁五首、移除或跳至指定曲目）、切換隨機、調整音量（0–150%，每次 10%）、透過 ✨ AI 氛圍選歌。音量變更會從當前位置重新啟動 Opus 編碼，可能短暫中斷。
-- 面板隨狀態變更與約每 15 秒更新，暫停時凍結進度並隱藏預計結束時間。私人操作逾時約 90 秒，曲目或佇列已變動時請重開選單。播放結束後閒置約兩分鐘或最後一位聽眾離開就斷線。
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | *(required)* | Discord bot token. |
+| `DEFAULT_LOCALE` | `zh-TW` | Fallback locale (`zh-TW`, `en-US`, `ja`). |
+| `DATA_DIR` | `data` | Directory for `echobrain.sqlite3` (auto-migrates to schema v3). |
+| `MEDIA_DIR` | `media` | Root directory for per-guild local audio (`MEDIA_DIR/<GUILD_ID>/`). |
+| `OWNER_DISCORD_ID` | *(empty)* | Numeric Discord user ID of the bot owner (required for `dotmail`, `dev_bridge`, and DM `/workspace`). |
+| `ENABLE_AI` | `false` | Enables AI thread/DM workspaces and ✨ AI Mood music picks. |
+| `AI_MODEL` | `Ollama` | Default AI provider alias (`OpenAI`, `Gemini`, `Claude`, `DeepSeek`, `Ollama`). |
+| `ENABLE_IMAGE` | `false` | Enables `/image generate` and `/image edit` (requires `GEMINI_API_KEY` and `IMAGE_MODEL`). |
+| `DOTMAIL_ENABLED` | `false` | Enables owner DM SMTP/IMAP mail bridge (`GPT_EMAIL`, `GPT_APP_PASSWORD`, `DOT_TARGET_EMAIL`, `DOT_SUBJECT`, `SMTP_HOST`, `IMAP_HOST`). |
+| `ENABLE_KNOWLEDGE` | `false` | Enables private `#inbox` indexing and `/recall` (requires `INBOX_GUILD_ID`, `INBOX_CHANNEL_ID`; optional `KNOWLEDGE_EMBEDDING_DIR`). |
+| `DEV_BRIDGE_ENABLED` | `false` | Enables owner DM `/dev` read-only Orca check (requires `DEV_WORKSPACE`; optional `ORCA_CLI_COMMAND`). |
 
-## 媒體和儲存邊界
+---
 
-- `MEDIA_DIR` 預設為 `media`。每個伺服器有獨立數字子目錄，只讀取該目錄直屬檔案。檔名主體可用 1–64 個 ASCII 英數字、底線、連字號，副檔名為小寫 wav、mp3、flac、ogg、opus 或 m4a。拒絕同名多格式、符號連結、硬連結、空檔與路徑。只由受信任的管理者維護媒體目錄，播放時請勿置換檔案。
-- 每首上限 64 MiB、900 秒。以 ffprobe 檢查音軌和長度。FFmpeg 使用限定容器及 file、pipe 協定。線上音訊先下載到單次播放的暫存目錄，結束、跳過、失敗或離開都會清理。
-- YouTube 支援 watch、shorts、youtu.be。Bilibili 支援 BV、av 影片網址，拒絕分 P 參數與短網址。只解析白名單平台的標準網址，檢查影片 ID、公開狀態、年齡、DRM 和預覽限制。音訊 CDN 採 HTTPS、公網 DNS 檢核、禁止重新導向及不完整分段。只播放有權使用的內容。遇到登入、驗證、區域限制或來源格式變更時可改用本機合成音。
-- `DATA_DIR` 預設為 `data`。首次啟動自動執行套件內的 SQL 遷移。每個伺服器最多 12 份歌單，名稱 1–32 字且不可覆蓋，儲存內容上限 96,000 bytes，只保存來源種類和識別碼。候播和每份歌單各限 20 首。歷史最多 30 首。備份時先停機，再備份 `data/echobrain.sqlite3`，該檔含偏好與伺服器資料，需限制存取。
+## Offline Tests & Packaging
 
-## 離線測試與封裝
-
-安裝依賴需要可用的套件來源。測試採合成音、模擬 Discord 互動與模擬 CDN 回應，不需要帳號或 Deno。pytest-socket 限制 Python 連線為 loopback 和本機 socket，讓 Windows asyncio 可建立內部通道。外部程序只在測試中處理本機資料。
+Tests use synthetic audio and mocked Discord/CDN responses with `pytest-socket` restricting network calls to loopback/local sockets:
 
 ```sh
 python -m pytest -q
@@ -72,66 +220,22 @@ ruff format --check .
 python -m pip wheel --no-deps . -w dist
 ```
 
-## NAS 部署及實機驗收
+---
 
-1. 使用支援 Docker Compose v2 的 Linux 主機，先確認 CPU 架構有相容的 Deno 映像及 dave-py wheel。在專用目錄放置公開專案檔，建立受保護的 `.env`，再建立 `data/` 與 `media/GUILD_ID/`。讓容器 UID/GID 10001 可寫入 data，並能讀取 media。SQLite 應放在支援檔案鎖的本機磁碟。
-2. Compose 固定掛載 `./data:/data` 和唯讀 `./media:/media`，使用 256 MiB 暫存空間。多伺服器同播時依使用量調大。無需入站連接埠，需允許 Discord HTTPS、Gateway、語音 UDP 和所選平台的對外連線。
-3. 先只檢查設定與離線執行檔，避免列出展開後的環境變數。再於準備好登入時啟動。
+## Known Limitations & NAS Deployment Notes
 
-```sh
-docker compose config --quiet
-docker compose build
-docker compose run --rm --no-deps echobrain python -m echobrain --help
-docker compose up -d
-docker compose ps
-```
+- **Architecture Compatibility**: Verify your Linux/NAS CPU architecture has both a compatible `denoland/deno:bin-2.6.0` image and a `dave-py` wheel for `nextcord[voice]==3.2.0`.
+- **Container UID/GID & Permissions**: The container runs as UID/GID `10001:10001`. Ensure `./data` is writable and `./media` is readable by `10001:10001`.
+- **SQLite File Locking & Backups**: Place `./data` on a local filesystem supporting file locks (avoid NFS/SMB for SQLite). Always stop the bot before backing up `data/echobrain.sqlite3`.
+- **Plaintext Database**: Workspaces, reply versions, mail/alerts, private notes, vectors, and audit logs are stored in plaintext in SQLite. Restrict filesystem access to `data/` and backups.
+- **Single Instance**: Run only one instance per database and mailbox (especially with `dotmail` enabled).
+- **Ollama in Docker**: Inside a container, `127.0.0.1` refers to the container itself—point `OLLAMA_URL` to your host or Docker network address.
+- **Tmpfs Sizing & Network**: `compose.yaml` mounts a 256 MiB `/tmp` tmpfs; enlarge it if serving many guilds simultaneously. No inbound ports are required, but outbound Discord HTTPS, Gateway, Voice UDP, and configured platform/AI/mail endpoints must be allowed.
+- **Upgrading from Earlier Versions**: Stop and back up SQLite first, ensure Python's SQLite supports FTS5, and re-run `/workspace` in the owner DM after upgrading to resume DM AI replies.
+- **Platform Restrictions**: YouTube/Bilibili login gates, age/region locks, DRM, or upstream format changes can block streaming; fall back to local audio or `--demo` for verification.
 
-4. 在測試伺服器核對 slash 指令、語系與管理權限，確認 DAVE 語音連線、合成音播放、暫停、音量、跳曲、清空確認與離開。用另一個語音頻道確認操作遭拒，另一個伺服器確認歌單與本機目錄隔離。
-5. 使用 `docker compose restart` 後確認語系和歌單保留、舊按鈕無法控制新工作階段。檢查暫存空間與斷線清理。用 `docker compose down` 停機。請勿將檢查結果中的私人資訊公開。
+---
 
-## Milestone 2 選配功能
+## License
 
-五項開關預設皆為 `false`。升級前先停機備份資料庫，安裝新依賴並確認 Python 的 SQLite 支援 FTS5。首次啟動自動遷移至版本 3。原有語系、歌單與對話保留。從舊版升級後，請在擁有者私訊重新執行 `/workspace` 才會繼續回應私訊。資料庫以明文保存工作區、各版回覆、郵件與提醒、私人筆記、向量及稽核紀錄。請限制資料目錄及備份的存取權。
-
-設定範例在 `.env.example`。啟用 AI 或筆記需在 Discord Developer Portal 開啟 **Message Content Intent**。請為機器人授予功能所需的讀取訊息歷史、在討論串發言、置頂訊息、管理討論串與附加檔案權限。請用伺服器的應用程式權限限制可呼叫付費服務的角色，先確認所選模型、費率及額度。
-
-### AI 工作區和選歌
-
-設定 `ENABLE_AI=true`，並將 `AI_MODEL` 設為以下別名之一。模型識別碼可依帳號實際可用項目更換。雲端模型只會在對應金鑰存在時出現在選單。
-
-| 別名 | 模型設定 | 連線設定 |
-| --- | --- | --- |
-| OpenAI | OPENAI_MODEL | OPENAI_API_KEY |
-| Gemini | GEMINI_MODEL | GEMINI_API_KEY |
-| Claude | CLAUDE_MODEL | ANTHROPIC_API_KEY |
-| DeepSeek | DEEPSEEK_MODEL | DEEPSEEK_API_KEY |
-| Ollama | OLLAMA_MODEL | OLLAMA_URL，須先啟動服務並安裝模型。容器內的 127.0.0.1 指向容器本身。 |
-
-討論串建立者或有管理討論串權限的人可在串內執行 `/workspace`，也可由 `OWNER_DISCORD_ID` 在機器人私訊中開啟獨立工作區。**開啟後，該討論串所有可發言且可讀歷史的成員送出的文字都會連同人設和最近 20 輪上下文傳至所選模型。** 請事先告知成員。管理者和開啟者可透過置頂卡切換模型、設定人設、匯出目前版本、清除上下文或封存。清除不會刪除 Discord 訊息。重新開啟討論串後可再用 `/workspace` 恢復。最新回覆提供重答、版本切換與 Markdown 下載。模型未提供用量時，估計的 token 數標示為 `~`。
-
-點音樂面板的 ✨ AI 氛圍，輸入偏好及 1–5 首。偏好會傳到預設模型，曲名送到 YouTube 搜尋。預覽實際搜尋結果後挑選或全部加入，仍須在相同語音頻道。
-
-### 圖片
-
-設定 `ENABLE_IMAGE=true`、`GEMINI_API_KEY`、`IMAGE_MODEL`。使用 `/image generate` 或 `/image edit`，提示詞和附件會傳至 Google。接受靜態 PNG、JPEG、WebP，單張最多 8 MiB、2,000 萬像素。結果在頻道公開顯示。模型若回傳多張，最多顯示四張，總計上限 8 MiB。原操作人可於十分鐘內再次生成、改提示或換比例，每次都會重新請求。原圖連結受 Discord 附件期限限制。
-
-### 私訊郵件
-
-設定 `DOTMAIL_ENABLED=true`、`OWNER_DISCORD_ID`、註冊用的 `GPT_EMAIL` 和 `GPT_APP_PASSWORD`（應用程式密碼）、固定收件者 `DOT_TARGET_EMAIL`。依信箱服務設定 `SMTP_HOST` 與 `IMAP_HOST`，使用隱式 TLS 465 和 993。
-
-**預設不自動寄信。** 下列操作僅限擁有者在機器人一對一私訊中使用。
-
-1. 單次寄信可執行 `/dot`，或傳送以 `dot:` 開頭的文字。此保留前綴即使停用寄信也不會轉送 AI。
-2. 執行 `/dotbind` 查看目前狀態和收件地址。在 90 秒內按下「確認綁定並啟用轉寄」後，私訊 AI 會暫停，**此私訊後續的一般文字及回覆會自動寄到指定信箱**。不寄附件，忽略空白、機器人、Webhook、系統事件及以 `/`、`／`、`!`、`.`、`?` 起頭的指令文字。綁定保存在 SQLite，重啟後仍有效。
-3. 再次執行 `/dotbind` 並按「解除綁定並停止轉寄」。解除後一般私訊既不寄信也不送 AI。要切換至 AI 請另外執行 `/workspace`。已交給 SMTP 的郵件無法撤回。停用郵件或更改擁有者、信箱地址、伺服器或主旨設定並重啟後，須重新確認綁定。
-
-同一則訊息只交給一個服務。寄送結果不明時請先查寄件備份，程式不會自動重寄或改送 AI。
-
-每分鐘唯讀輪詢 INBOX。首次讀取或 UIDVALIDITY 改變時查最近 20 封符合寄件人且小於 1 MiB 的信，之後每批最多 20 封。只轉送寄件地址相符且主旨以 `DOT_SUBJECT`（預設 `[Dot]`，可帶 Re:）開頭的內容。寄件者欄位不能證明身分，請確認來源再回覆。快速回覆固定寄往設定地址，忽略 Reply-To。提醒可延後 15 分鐘或標記完成，傳送私訊失敗最多嘗試三次。請使用單一執行個體。
-
-### 私人收件匣與開發狀態
-
-- `ENABLE_KNOWLEDGE=true` 時填入 `INBOX_GUILD_ID` 和 `INBOX_CHANNEL_ID`。請使用禁止 everyone 檢視的私人文字頻道。上線後自動索引新文字和編輯並同步刪除。限在該頻道有檢視和讀取歷史權限的成員使用 `/recall`。以 SQLite FTS5 和本機詞彙、字元三元組稀疏向量的餘弦相似度排序，適合關鍵詞及相近拼寫，不需模型或網路檢索服務。回傳前向 Discord 核對原訊息，最多私下顯示五筆。
-- 選配語意檢索可安裝 `python -m pip install ".[embedding]"`，將 `KNOWLEDGE_EMBEDDING_DIR` 指向管理員備妥的可信本機絕對目錄，內含單檔 `model.onnx` 和 `tokenizer.json`。使用 CPU、動態長度（最多 256 tokens），支援整數輸入 `input_ids`、`attention_mask`、`token_type_ids`，輸出 `sentence_embedding` 或以遮罩平均池化 `last_hidden_state`。不自動下載模型。第一次搜尋會載入模型、為既有筆記計算向量並快取於 SQLite，可能較慢。編輯、刪除或更換模型後，舊向量不再使用。若依賴、模型或推論失敗，本次及後續查詢會改用離線全文和詞彙檢索並提示，修復後重啟即可重試。留空時一直使用原有離線模式。
-- 容器啟用本機模型可用 `docker compose build --build-arg INSTALL_EMBEDDING=true`，將模型目錄另以唯讀方式掛入容器，或放在現有的 `data/model` 下並設定 `KNOWLEDGE_EMBEDDING_DIR=/data/model`。請勿將模型檔加入版本庫。
-- `DEV_BRIDGE_ENABLED=true` 需設定 `OWNER_DISCORD_ID` 及固定的 `DEV_WORKSPACE` 絕對目錄。在裝有 Orca CLI 且能存取本機 Orca 的主機執行。預設容器不含 Orca。擁有者在私訊使用無參數的 `/dev`，只會呼叫本機 `worktree show`，逾時五秒。回覆只含狀態、封存與子項數，稽核表只記時間、操作和結果。
+Released under the [MIT License](LICENSE).
