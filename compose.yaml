@@ -1,0 +1,46 @@
+services:
+  echobrain:
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DISCORD_TOKEN: ${DISCORD_TOKEN:-}
+      DEFAULT_LOCALE: ${DEFAULT_LOCALE:-zh-TW}
+      OWNER_DISCORD_ID: ${OWNER_DISCORD_ID:-}
+      ENABLE_AI: ${ENABLE_AI:-false}
+      ENABLE_IMAGE: ${ENABLE_IMAGE:-false}
+      ENABLE_KNOWLEDGE: ${ENABLE_KNOWLEDGE:-false}
+      AI_MODEL: "${AI_MODEL:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      CLAUDE_MODEL: "${CLAUDE_MODEL:-claude-sonnet-4-5}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DEEPSEEK_MODEL: "${DEEPSEEK_MODEL:-deepseek-chat}"
+      OLLAMA_URL: "${OLLAMA_URL:-http://127.0.0.1:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.2}"
+      IMAGE_MODEL: "${IMAGE_MODEL:-gemini-2.5-flash-image}"
+      DOTMAIL_ENABLED: "${DOTMAIL_ENABLED:-false}"
+      GPT_EMAIL: "${GPT_EMAIL:-}"
+      GPT_APP_PASSWORD: "${GPT_APP_PASSWORD:-}"
+      DOT_TARGET_EMAIL: "${DOT_TARGET_EMAIL:-}"
+      DOT_SUBJECT: "${DOT_SUBJECT:-[Dot]}"
+      SMTP_HOST: "${SMTP_HOST:-smtp.gmail.com}"
+      IMAP_HOST: "${IMAP_HOST:-imap.gmail.com}"
+      INBOX_GUILD_ID: "${INBOX_GUILD_ID:-}"
+      INBOX_CHANNEL_ID: "${INBOX_CHANNEL_ID:-}"
+      KNOWLEDGE_EMBEDDING_DIR: "${KNOWLEDGE_EMBEDDING_DIR:-}"
+      DEV_BRIDGE_ENABLED: "${DEV_BRIDGE_ENABLED:-false}"
+      DEV_WORKSPACE: "${DEV_WORKSPACE:-}"
+    volumes:
+      - ./data:/data
+      - ./media:/media:ro
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    stop_grace_period: 30s

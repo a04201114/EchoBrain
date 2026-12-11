@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "echobrain"
+version = "0.2.0"
+description = "Multilingual Discord music, AI workspaces and private integrations"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "nextcord[voice]==3.2.0",
+    "aiosqlite>=0.20,<1",
+    "aiohttp>=3.12,<4",
+    "yarl>=1.17,<2",
+    "yt-dlp[default]>=2026.3.3",
+    "python-dotenv>=1.1,<2",
+    "litellm>=1.113.2,<2",
+    "google-genai>=2.34,<3",
+    "pillow>=11",
+]
+
+[project.optional-dependencies]
+embedding = ["onnxruntime>=1.20,<2", "tokenizers>=0.21,<1", "numpy>=1.26,<3"]
+test = [
+    "pytest>=8.3,<10", "pytest-asyncio>=1,<2", "pytest-socket>=0.7,<1",
+    "pyyaml>=6,<7", "ruff>=0.14,<1",
+    "onnx>=1.17,<2", "onnxruntime>=1.20,<2",
+]
+
+[project.scripts]
+echobrain = "echobrain.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/echobrain"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/README.md", "/LICENSE", "/pyproject.toml", "/compose.yaml", "/Dockerfile", "/.dockerignore", "/.github/workflows/ci.yml", "/.env.example"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--allow-hosts=127.0.0.1,::1 --allow-unix-socket"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [".work"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

@@ -1,0 +1,282 @@
+"""Owner DM only. Outbound SMTP is never retried on an ambiguous failure."""
+
+import asyncio
+import hashlib
+import json
+from contextlib import suppress
+from dataclasses import dataclass
+from functools import partial
+from io import BytesIO
+from time import time
+
+import nextcord as nc
+from nextcord.ext import commands
+
+from .. import mail
+from ..i18n import option, personal, tr
+from ..lifecycle import managed
+from ..storage.direct import direct_text
+from ..ui.forms import Form, button, direct, is_owner
+from ..ui.theme import display
+
+COLORS = {"urgent": 0xED4245, "normal": 0xFAA61A, "info": 0x4285F4, "done": 0x4F545C}
+
+
+@dataclass
+class Alert:
+    id: int
+    subject: str
+    body: str
+    stamp: int
+    mid: str | None
+    attempts: int
+
+    def embed(self, cfg, t, done=False):
+        title = self.subject.casefold()
+        tag = (
+            "urgent"
+            if any(x in title for x in ("urgent", "緊急", "至急"))
+            else "info"
+            if any(x in title for x in ("info", "資訊", "情報"))
+            else "normal"
+        )
+        card = nc.Embed(
+            title=display(self.subject, 120),
+            description=nc.utils.escape_markdown(self.body)[:1950],
+            colour=COLORS["done" if done else tag],
+        )
+        card.add_field(name=t("sender"), value=cfg.target)
+        card.add_field(name=t("stamp"), value=f"<t:{self.stamp}:f>")
+        card.add_field(name=t("tag"), value=t("done" if done else tag))
+        return card
+
+
+class Actions(nc.ui.View):
+    def __init__(self, cog, t):
+        super().__init__(timeout=None, prevent_update=False)
+        for key in ("quick", "done", "later"):
+            button(self, key, t(key), cog.action)
+
+
+class Binding(nc.ui.View):
+    def __init__(self, cog, channel, state, t):
+        super().__init__(timeout=90)
+        self.cog, self.channel, self.state, self.t = cog, channel, state, t
+        self.bound = state[:3] == ("mail", channel, cog.identity)
+        key = "unbind_dm" if self.bound else "bind_dm"
+        button(self, key, t(key), self.choose, style=nc.ButtonStyle.danger)
+
+    async def choose(self, action, ix):
+        if not is_owner(self.cog.bot, ix) or ix.channel.id != self.channel:
+            return await ix.response.send_message(self.t("denied"), ephemeral=True)
+        await self.cog.change_binding(self, ix)
+
+
+class DotMail(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.db = bot.storage.db
+        self.owner = bot.settings.owner_id
+        self.cfg = bot.settings.mail
+        self.account = hashlib.sha256(
+            json.dumps(
+                [self.owner, self.cfg.address, self.cfg.target, self.cfg.imap, self.cfg.subject]
+            ).encode()
+        ).hexdigest()
+        self.identity = hashlib.sha256((self.account + self.cfg.smtp).encode()).hexdigest()
+        self.direct = bot.storage.direct
+        bot.add_view(Actions(self, partial(tr, bot.settings.default)))
+        self.tasks = []
+        self.lock = asyncio.Lock()
+
+    async def transmit(self, event, body, reply=None):
+        if not body.strip() or len(body) > 4000:
+            return "invalid"
+        claim = await self.db.execute(
+            "INSERT OR IGNORE INTO sent VALUES(?,?)", (self.account, event)
+        )
+        if not claim.rowcount:
+            return "duplicate"
+        try:
+            await asyncio.to_thread(mail.send, self.cfg, body, reply)
+            return "sent"
+        except Exception:
+            return "uncertain"
+
+    @direct("dot")
+    @managed
+    async def dot(self, ix: nc.Interaction, body: str = option("body", max_length=4000)):
+        await ix.response.defer(ephemeral=True)
+        t = await personal(self.bot, ix)
+        result = await self.transmit(ix.id, body) if is_owner(self.bot, ix) else "denied"
+        await ix.edit_original_message(content=t(result))
+
+    @direct("dotbind")
+    @managed
+    async def dotbind(self, ix: nc.Interaction):
+        await ix.response.defer(ephemeral=True)
+        t = await personal(self.bot, ix)
+        if not is_owner(self.bot, ix):
+            return await ix.edit_original_message(content=t("denied"))
+        state = await self.direct.get(self.owner)
+        view = Binding(self, ix.channel.id, state, t)
+        text = t("binding_active" if view.bound else "binding_prompt", target=self.cfg.target)
+        await ix.edit_original_message(content=text, view=view)
+
+    @managed
+    async def change_binding(self, view, ix):
+        if not is_owner(self.bot, ix) or ix.channel.id != view.channel or self.direct.lock.locked():
+            return await ix.response.send_message(view.t("denied"), ephemeral=True)
+        async with self.direct.lock:
+            if ix.is_expired():
+                return
+            if view.is_finished() or await self.direct.get(self.owner) != view.state:
+                return await ix.response.edit_message(content=view.t("stale"), view=None)
+            if view.bound:
+                await self.direct.set(ix, "off")
+                text = view.t("dm_unbound")
+            else:
+                await self.direct.set(ix, "mail", self.identity)
+                text = view.t("dm_bound", target=self.cfg.target)
+            view.stop()
+            try:
+                await ix.response.edit_message(content=text, view=None)
+            except BaseException:
+                if not view.bound:
+                    # Do not leave forwarding on when the confirmation failed.
+                    await self.direct.set(ix, "off")
+                raise
+            if not view.bound and view.state[:2] == ("ai", ix.channel.id):
+                rows = await self.db.execute_fetchall(
+                    "SELECT card FROM workspace WHERE guild=0 AND thread=?", (self.owner,)
+                )
+                if rows and rows[0][0]:
+                    with suppress(nc.HTTPException):
+                        await ix.channel.get_partial_message(rows[0][0]).edit(
+                            embed=nc.Embed(description=view.t("dm_paused")), view=None
+                        )
+
+    @commands.Cog.listener()
+    @managed
+    async def on_message(self, msg):
+        text = direct_text(msg, self.owner)
+        if not text:
+            return
+        explicit = text.casefold().startswith("dot:")
+        async with self.direct.lock:
+            if not await self.direct.claim(msg, "explicit" if explicit else "mail", self.identity):
+                return
+        result = await self.transmit(msg.id, text[4:].strip() if explicit else text)
+        loc = await self.bot.storage.languages.get(None, self.owner, self.bot.settings.default)
+        await msg.channel.send(tr(loc, result))
+
+    async def poll(self):
+        rows = await self.db.execute_fetchall(
+            "SELECT cursor FROM mailbox WHERE account=?", (self.account,)
+        )
+        items, cursor = await asyncio.to_thread(
+            mail.receive, self.cfg, json.loads(rows[0][0]) if rows else {}
+        )
+        await self.db.executemany(
+            """INSERT OR IGNORE INTO outbox(account,uid,mid,subject,body,stamp,due)
+            VALUES(?,?,?,?,?,?,0)""",
+            [(self.account, *row) for row in items],
+        )
+        await self.db.execute(
+            "INSERT OR REPLACE INTO mailbox VALUES(?,?)", (self.account, json.dumps(cursor))
+        )
+
+    async def deliver(self):
+        async with self.lock:
+            now = int(time())
+            rows = await self.db.execute_fetchall(
+                """SELECT id,subject,body,stamp,mid,attempts FROM outbox
+                WHERE account=? AND done=0 AND due<=? AND attempts<3 ORDER BY due LIMIT 5""",
+                (self.account, now),
+            )
+            if not rows:
+                return
+            loc = await self.bot.storage.languages.get(None, self.owner, self.bot.settings.default)
+            t = partial(tr, loc)
+            for row in rows:
+                alert = Alert(*row)
+                claim = await self.db.execute(
+                    """UPDATE outbox SET attempts=attempts+1,due=?
+                    WHERE id=? AND due<=? AND done=0""",
+                    (now + 60 * (2**alert.attempts), alert.id, now),
+                )
+                if not claim.rowcount:
+                    continue
+                try:
+                    owner = self.bot.get_user(self.owner) or await self.bot.fetch_user(self.owner)
+                    card = alert.embed(self.cfg, t)
+                    view = Actions(self, t)
+                    if len(nc.utils.escape_markdown(alert.body)) > 1950:
+                        with nc.File(BytesIO(alert.body.encode()), filename="message.txt") as file:
+                            msg = await owner.send(embed=card, view=view, file=file)
+                    else:
+                        msg = await owner.send(embed=card, view=view)
+                except Exception:
+                    continue
+                await self.db.execute(
+                    "UPDATE outbox SET message=?,due=NULL WHERE id=?", (msg.id, alert.id)
+                )
+
+    @managed
+    async def action(self, action, ix, text=None, *, mid=None):
+        t = await personal(self.bot, ix)
+        if not is_owner(self.bot, ix) or self.lock.locked():
+            return await ix.response.send_message(t("denied"), ephemeral=True)
+        async with self.lock:
+            rows = await self.db.execute_fetchall(
+                """SELECT id,subject,body,stamp,mid,attempts FROM outbox
+                WHERE account=? AND message=? AND done=0 AND due IS NULL""",
+                (self.account, mid or ix.message.id),
+            )
+            if not rows:
+                return await ix.response.send_message(t("stale"), ephemeral=True)
+            alert = Alert(*rows[0])
+            if action == "quick":
+                return await ix.response.send_modal(
+                    Form(
+                        t("quick"),
+                        partial(self.action, "reply", mid=ix.message.id),
+                        (t("body"), 4000, None),
+                    )
+                )
+            if action == "reply":
+                await ix.response.defer(ephemeral=True, with_message=True)
+                result = await self.transmit(ix.id, text, (alert.subject, alert.mid))
+                return await ix.edit_original_message(content=t(result))
+            if action == "done":
+                await self.db.execute("UPDATE outbox SET done=1,due=NULL WHERE id=?", (alert.id,))
+                await ix.response.edit_message(embed=alert.embed(self.cfg, t, True), view=None)
+            elif action == "later":
+                await self.db.execute(
+                    "UPDATE outbox SET due=?,attempts=0 WHERE id=?", (int(time()) + 900, alert.id)
+                )
+                await ix.response.edit_message(content=t("snoozed"), view=None)
+
+    async def loop(self, operation, interval):
+        failures = 0
+        while True:
+            try:
+                await operation()
+                failures = 0
+            except Exception:
+                failures = min(failures + 1, 4)
+            await asyncio.sleep(interval * 2**failures)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        if not self.tasks and not self.bot.stopping:
+            self.tasks = [
+                asyncio.create_task(self.loop(self.poll, 60)),
+                asyncio.create_task(self.loop(self.deliver, 10)),
+            ]
+
+    async def shutdown(self):
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        self.tasks.clear()

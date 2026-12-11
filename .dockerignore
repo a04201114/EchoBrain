@@ -1,0 +1,10 @@
+**
+!pyproject.toml
+!LICENSE
+!README.md
+!src/
+!src/echobrain/
+!src/echobrain/**/
+!src/echobrain/**/*.py
+!src/echobrain/locales/*.json
+!src/echobrain/storage/migrations/*.sql
