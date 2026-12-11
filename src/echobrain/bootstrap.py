@@ -38,7 +38,6 @@ class EchoBrain(commands.Bot):
         self.music = Music(self)
         self.add_cog(Lang(self))
         self.add_cog(self.music)
-        self.add_view(MusicView(self.music, settings.default))
         for name, cog in {
             "ai": AI,
             "image": Image,
@@ -48,6 +47,25 @@ class EchoBrain(commands.Bot):
         }.items():
             if name in settings.extensions:
                 self.add_cog(cog(self))
+        self.add_view(MusicView(self.music, settings.default))
+        self.add_listener(self.legacy_control, "on_interaction")
+
+    async def legacy_control(self, ix):
+        # Cards sent before UI v2 used the view class name in persistent IDs.
+        # Only dispatch their original actions, through the same authorization checks.
+        if ix.type != nc.InteractionType.component:
+            return
+        prefix, _, action = ix.data["custom_id"].rpartition(":")
+        if prefix == "eb:Card" and action in ("model", "role", "export", "clear", "archive"):
+            cog = self.get_cog("AI")
+        elif prefix == "eb:Reply" and action in ("retry", "back", "next", "copy", "other"):
+            cog = self.get_cog("AI")
+        elif prefix == "eb:Actions" and action in ("quick", "done", "later"):
+            cog = self.get_cog("DotMail")
+        else:
+            return
+        if cog:
+            await cog.action(action, ix)
 
 
 @asynccontextmanager
@@ -56,6 +74,7 @@ async def application(settings: Settings):
         raise RuntimeError("DAVE unavailable")
     store = await Storage.open(settings.data)
     try:
+        await store.bindings.load(settings)
         bot = EchoBrain(settings, store)
         try:
             mail = bot.get_cog("DotMail")

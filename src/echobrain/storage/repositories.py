@@ -6,6 +6,7 @@ import aiosqlite
 from ..music.playlists import MAX_LISTS, MAX_STORE_BYTES, clean_name, decode, encode
 from ..music.tracks import MediaError, Track
 from ..settings import LANGUAGES
+from .bindings import Bindings
 from .direct import Direct
 
 
@@ -75,6 +76,7 @@ class Storage:
         self.languages = Languages(db)
         self.playlists = Playlists(db)
         self.direct = Direct(db)
+        self.bindings = Bindings(db)
 
     @classmethod
     async def open(cls, folder: Path):
@@ -90,7 +92,7 @@ class Storage:
         db = await aiosqlite.connect(path, isolation_level=None)
         try:
             version = (await db.execute_fetchall("PRAGMA user_version"))[0][0]
-            if version > 3:
+            if version > 4:
                 raise ValueError("Unsupported database version")
             if version < 1:
                 await db.executescript(
@@ -108,6 +110,12 @@ class Storage:
                 await db.executescript(
                     files(__package__)
                     .joinpath("migrations", "003_direct.sql")
+                    .read_text(encoding="utf-8")
+                )
+            if version < 4:
+                await db.executescript(
+                    files(__package__)
+                    .joinpath("migrations", "004_bindings.sql")
                     .read_text(encoding="utf-8")
                 )
             return cls(db)

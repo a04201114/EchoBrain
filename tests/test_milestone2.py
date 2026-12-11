@@ -17,7 +17,7 @@ from echobrain.bootstrap import application
 from echobrain.cogs import ai, dev_bridge, image
 from echobrain.cogs.dotmail import COLORS
 from echobrain.i18n import TEXT, tr
-from echobrain.settings import FUTURE, MailSettings, Settings
+from echobrain.settings import FUTURE, PROVIDERS, MailSettings, Settings
 from echobrain.ui import mood
 from echobrain.ui.music_views import MusicView
 
@@ -92,7 +92,8 @@ def submit(modal, *values):
 
 
 def value(ix):
-    return ix.edit_original_message.await_args.kwargs["content"]
+    args = ix.edit_original_message.await_args.kwargs
+    return args["content"] if args.get("content") is not None else args["embed"].description
 
 
 async def test_migration_and_all_commands(cfg):
@@ -102,7 +103,7 @@ async def test_migration_and_all_commands(cfg):
         )
         db.execute("INSERT INTO languages VALUES('user',7,'ja')")
     async with application(cfg) as bot:
-        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(3,)]
+        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(4,)]
         assert await bot.storage.languages.get(None, 7) == "ja"
         assert bot.intents.message_content and bot.intents.dm_messages
 
@@ -117,7 +118,8 @@ async def test_migration_and_all_commands(cfg):
         for spec in commands.values():
             check(spec)
         assert {s["name"] for s in commands["image"]["options"]} == {"generate", "edit"}
-        assert commands["dev"]["contexts"] == commands["dot"]["contexts"] == [1]
+        assert set(commands["dev"]["contexts"]) == {0, 1}
+        assert commands["dot"]["contexts"] == [1]
         assert all(v.is_persistent() for v in bot.all_views)
 
 
@@ -132,7 +134,7 @@ def test_models_from_env(monkeypatch):
         monkeypatch.setenv(key + "_API_KEY", "example")
     monkeypatch.setenv("ENABLE_AI", "true")
     monkeypatch.setenv("AI_MODEL", "Gemini")
-    assert set(Settings.from_env().models) == set(ai.COLORS)
+    assert set(Settings.from_env().models) == set(PROVIDERS)
     monkeypatch.setenv("DOTMAIL_ENABLED", "true")
     with pytest.raises(ValueError):
         Settings.from_env()
@@ -200,11 +202,11 @@ async def test_ai_workspace_controls_and_restart(cfg, monkeypatch):
         await view.children[0].callback(ix)
         await view.children[1].callback(ix)
         assert (await cog.history((1, 5)))[0].reply["text"] == "hello"
-        await view.children[2].callback(ix)
+        await control(view, "next")(ix)
         ix.data = {"values": ["Ollama"]}
-        await view.children[4].callback(ix)
+        await control(view, "other")(ix)
         assert complete.await_args.args[1] == "Ollama"
-        await view.children[3].callback(ix)
+        await control(view, "copy")(ix)
         assert ix.edit_original_message.await_args.kwargs["file"].filename.endswith(".md")
         await cog.on_message(msg(ix, "follow up"))
         assert complete.await_args.args[2][-2]["content"] == "third"
@@ -259,6 +261,8 @@ async def test_mood(app, monkeypatch, choice):
     form = ix.response.send_modal.await_args.args[0]
     await submit(form, "calm", "2").callback(ix)
     view = ix.edit_original_message.await_args.kwargs["view"]
+    assert view.children[1].custom_id == f"eb:mu:add_all:{view.id}"
+    assert view.children[1].style == nc.ButtonStyle.primary
     assert lookup.await_count == 2
     ix.data = {"values": ["a" * 11]}
     if choice == "deny":
@@ -364,7 +368,7 @@ async def test_private_index_and_sync(app, monkeypatch):
     ix.channel.fetch_message = AsyncMock(return_value=note)
     await cog.recall.callback(cog, ix, "hello")
     ix.response.defer.assert_awaited_with(ephemeral=True)
-    assert note.jump_url in value(ix)
+    assert ix.edit_original_message.await_args.kwargs["view"].children[3].url == note.jump_url
     note.content = "revision"
     assert "hello" not in (await recall_text(cog, ix, "hello"))
     event = NS(guild_id=1, channel_id=5, message_id=note.id, data={"content": note.content})

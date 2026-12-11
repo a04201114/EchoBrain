@@ -20,7 +20,12 @@ class Mood(Private):
 
     def form(self):
         return Form(
-            self.t("ai"), self.preview, (self.t("mood"), 120, None), (self.t("quantity"), 1, "3")
+            self.t("ai"),
+            self.preview,
+            (self.t("mood"), 120, None),
+            (self.t("quantity"), 1, "3"),
+            module="mu",
+            action="mood",
         )
 
     def check(self, ix):
@@ -72,7 +77,15 @@ class Mood(Private):
                 ],
             )
             self.children[0].max_values = len(tracks)
-            button(self, "add_all", self.t("add_all"), self.dispatch, row=1)
+            button(
+                self,
+                "add_all",
+                self.t("add_all"),
+                self.dispatch,
+                row=1,
+                module="mu",
+                style=nc.ButtonStyle.primary,
+            )
             card = nc.Embed(
                 title=self.t("ai") + " · " + display(mood, 80),
                 colour=BRAND,

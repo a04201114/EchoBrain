@@ -77,7 +77,15 @@ def main_view(bot):
 async def test_registration(bot):
     assert nc.voice_client.has_dave
     commands = bot.get_all_application_commands()
-    assert {c.name for c in commands} == {"lang", "play", "panel", "search", "playlist", "leave"}
+    assert {c.name for c in commands} == {
+        "lang",
+        "music",
+        "play",
+        "panel",
+        "search",
+        "playlist",
+        "leave",
+    }
     for cmd in commands:
         payload = cmd.get_payload(None)
         for spec in [payload, *payload.get("options", [])]:
@@ -101,10 +109,21 @@ async def test_registration(bot):
         )
     ]
     assert [i.row for i in view.children] == [0] * 5 + [1] * 5
-    assert [str(i.emoji) for i in view.children] == list("⏮⏯⏭🔁⏹📜🔀🔉🔊✨")
+    assert [str(i.emoji) for i in view.children] == [
+        "⏮",
+        "⏸️",
+        "⏭",
+        "🔁",
+        "⏹",
+        "📜",
+        "🔀",
+        "🔉",
+        "🔊",
+        "✨",
+    ]
     assert [i.label or None for i in view.children] == [None] * 5 + [
         "佇列",
-        "隨機",
+        None,
         None,
         None,
         "AI 氛圍",
@@ -194,7 +213,7 @@ async def test_queue_pages_recheck(bot):
     await control(menu, "next")(fake(ch=8))
     assert menu.page == 0
     await control(menu, "next")(ix)
-    assert "2/2" in ix.response.edit_message.await_args.kwargs["content"]
+    assert "2/2" in ix.response.edit_message.await_args.kwargs["embed"].title
     remove = next(i for i in menu.children if i.row == 2)
     ix.data = {"values": [remove.options[1].value]}
     await remove.callback(ix)

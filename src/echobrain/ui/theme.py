@@ -6,10 +6,11 @@ import nextcord as nc
 
 from ..i18n import tr
 
-PLAYING = 0x3BA55D
-PAUSED = 0xFAA61A
+INFO = 0x5865F2
+PLAYING = SUCCESS = 0x3BA55D
+PAUSED = WARN = 0xFAA61A
 ERROR = 0xED4245
-IDLE = 0x4F545C
+IDLE = DONE = 0x4F545C
 BRAND = 0x7C5CFF
 STATUS = {
     "playing": ("▶️", PLAYING),

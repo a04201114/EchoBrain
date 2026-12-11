@@ -17,9 +17,9 @@ from ..i18n import option, personal, tr
 from ..lifecycle import managed
 from ..storage.direct import direct_text
 from ..ui.forms import Form, button, direct, is_owner
-from ..ui.theme import display
+from ..ui.theme import DONE, ERROR, IDLE, INFO, SUCCESS, WARN, display
 
-COLORS = {"urgent": 0xED4245, "normal": 0xFAA61A, "info": 0x4285F4, "done": 0x4F545C}
+COLORS = {"urgent": ERROR, "normal": WARN, "info": INFO, "done": DONE}
 
 
 @dataclass
@@ -46,7 +46,7 @@ class Alert:
             colour=COLORS["done" if done else tag],
         )
         card.add_field(name=t("sender"), value=cfg.target)
-        card.add_field(name=t("stamp"), value=f"<t:{self.stamp}:f>")
+        card.add_field(name=t("stamp"), value=f"<t:{self.stamp}:R>")
         card.add_field(name=t("tag"), value=t("done" if done else tag))
         return card
 
@@ -54,8 +54,12 @@ class Alert:
 class Actions(nc.ui.View):
     def __init__(self, cog, t):
         super().__init__(timeout=None, prevent_update=False)
-        for key in ("quick", "done", "later"):
-            button(self, key, t(key), cog.action)
+        for key, icon, style in (
+            ("quick", "✉️", nc.ButtonStyle.primary),
+            ("done", "✅", nc.ButtonStyle.success),
+            ("later", "⏰", nc.ButtonStyle.secondary),
+        ):
+            button(self, key, t(key), cog.action, module="dm", emoji=icon, style=style)
 
 
 class Binding(nc.ui.View):
@@ -64,7 +68,15 @@ class Binding(nc.ui.View):
         self.cog, self.channel, self.state, self.t = cog, channel, state, t
         self.bound = state[:3] == ("mail", channel, cog.identity)
         key = "unbind_dm" if self.bound else "bind_dm"
-        button(self, key, t(key), self.choose, style=nc.ButtonStyle.danger)
+        button(
+            self,
+            key,
+            t(key),
+            self.choose,
+            module="dm",
+            emoji="🔓" if self.bound else "📌",
+            style=nc.ButtonStyle.danger if self.bound else nc.ButtonStyle.primary,
+        )
 
     async def choose(self, action, ix):
         if not is_owner(self.cog.bot, ix) or ix.channel.id != self.channel:
@@ -121,7 +133,12 @@ class DotMail(commands.Cog):
         state = await self.direct.get(self.owner)
         view = Binding(self, ix.channel.id, state, t)
         text = t("binding_active" if view.bound else "binding_prompt", target=self.cfg.target)
-        await ix.edit_original_message(content=text, view=view)
+        await ix.edit_original_message(
+            embed=nc.Embed(
+                title=t("dotbind"), description=text, colour=SUCCESS if view.bound else IDLE
+            ),
+            view=view,
+        )
 
     @managed
     async def change_binding(self, view, ix):
@@ -131,7 +148,9 @@ class DotMail(commands.Cog):
             if ix.is_expired():
                 return
             if view.is_finished() or await self.direct.get(self.owner) != view.state:
-                return await ix.response.edit_message(content=view.t("stale"), view=None)
+                return await ix.response.edit_message(
+                    content=view.t("stale"), embed=None, view=None
+                )
             if view.bound:
                 await self.direct.set(ix, "off")
                 text = view.t("dm_unbound")
@@ -140,7 +159,14 @@ class DotMail(commands.Cog):
                 text = view.t("dm_bound", target=self.cfg.target)
             view.stop()
             try:
-                await ix.response.edit_message(content=text, view=None)
+                await ix.response.edit_message(
+                    embed=nc.Embed(
+                        title=view.t("dotbind"),
+                        description=text,
+                        colour=IDLE if view.bound else SUCCESS,
+                    ),
+                    view=None,
+                )
             except BaseException:
                 if not view.bound:
                     # Do not leave forwarding on when the confirmation failed.
@@ -153,7 +179,7 @@ class DotMail(commands.Cog):
                 if rows and rows[0][0]:
                     with suppress(nc.HTTPException):
                         await ix.channel.get_partial_message(rows[0][0]).edit(
-                            embed=nc.Embed(description=view.t("dm_paused")), view=None
+                            embed=nc.Embed(description=view.t("dm_paused"), colour=IDLE), view=None
                         )
 
     @commands.Cog.listener()
@@ -242,6 +268,8 @@ class DotMail(commands.Cog):
                         t("quick"),
                         partial(self.action, "reply", mid=ix.message.id),
                         (t("body"), 4000, None),
+                        module="dm",
+                        action="reply",
                     )
                 )
             if action == "reply":
@@ -255,7 +283,9 @@ class DotMail(commands.Cog):
                 await self.db.execute(
                     "UPDATE outbox SET due=?,attempts=0 WHERE id=?", (int(time()) + 900, alert.id)
                 )
-                await ix.response.edit_message(content=t("snoozed"), view=None)
+                card = alert.embed(self.cfg, t)
+                card.colour = IDLE
+                await ix.response.edit_message(content=t("snoozed"), embed=card, view=None)
 
     async def loop(self, operation, interval):
         failures = 0

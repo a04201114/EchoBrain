@@ -7,23 +7,8 @@ import nextcord as nc
 
 from ..i18n import personal, reason, tr
 from ..music.tracks import MediaError, Track
-from .theme import display, truncate
-
-
-def button(
-    view, action, emoji, label, row, callback, style=nc.ButtonStyle.secondary, disabled=False
-):
-    suffix = "" if view.timeout is None else ":" + view.id
-    item = nc.ui.Button(
-        custom_id="eb:mu:" + action + suffix,
-        emoji=emoji,
-        label=label,
-        row=row,
-        style=style,
-        disabled=disabled,
-    )
-    item.callback = partial(callback, action)
-    view.add_item(item)
+from .forms import button, component_id
+from .theme import INFO, WARN, display, truncate
 
 
 async def respond(ix, t, error):
@@ -34,29 +19,55 @@ async def respond(ix, t, error):
 
 
 class MusicView(nc.ui.View):
-    def __init__(self, music, locale="zh-TW", repeat="off", shuffle=False):
+    def __init__(self, music, locale="zh-TW", player=None):
         super().__init__(timeout=None, prevent_update=False)
         self.music = music
-        for key, icon in zip(
-            ("previous", "pause", "skip", "repeat", "stop"),
-            ("⏮", "⏯", "⏭", "🔂" if repeat == "one" else "🔁", "⏹"),
-        ):
-            style = (
-                nc.ButtonStyle.danger
-                if key == "stop"
-                else nc.ButtonStyle.success
-                if key == "repeat" and repeat != "off"
-                else nc.ButtonStyle.secondary
+        s = player.state.snapshot() if player else None
+        idle = not s or not s.current
+        paused = s and s.paused
+        disabled = {
+            "previous": not s or not s.has_previous,
+            "pause": idle or s.loading,
+            "skip": idle,
+            "stop": idle and (not s or not s.waiting),
+            "down": bool(player and player.volume <= 0),
+            "up": bool(player and player.volume >= 150),
+            "ai": music.bot.get_cog("AI") is None,
+        }
+        icons = [
+            ("previous", "⏮"),
+            ("pause", "▶️" if paused else "⏸️"),
+            ("skip", "⏭"),
+            ("repeat", "🔂" if s and s.repeat == "one" else "🔁"),
+            ("stop", "⏹"),
+            ("queue", "📜"),
+            ("shuffle", "🔀"),
+            ("down", "🔉"),
+            ("up", "🔊"),
+            ("ai", "✨"),
+        ]
+        for i, (key, icon) in enumerate(icons):
+            style = nc.ButtonStyle.secondary
+            if key == "stop":
+                style = nc.ButtonStyle.danger
+            elif key == "pause":
+                style = nc.ButtonStyle.success if paused else nc.ButtonStyle.primary
+            elif s and (
+                (key == "repeat" and s.repeat != "off") or (key == "shuffle" and s.shuffle)
+            ):
+                style = nc.ButtonStyle.success
+            label = tr(locale, key) if key in ("queue", "ai") else None
+            button(
+                self,
+                key,
+                label,
+                self.click,
+                module="mu",
+                emoji=icon,
+                row=i // 5,
+                style=style,
+                disabled=disabled.get(key, False),
             )
-            button(self, key, icon, None, 0, self.click, style)
-        for key, icon in zip(
-            ("queue", "shuffle", "down", "up", "ai"), ("📜", "🔀", "🔉", "🔊", "✨")
-        ):
-            label = None if key in ("down", "up") else tr(locale, key)
-            style = (
-                nc.ButtonStyle.success if key == "shuffle" and shuffle else nc.ButtonStyle.secondary
-            )
-            button(self, key, icon, label, 1, self.click, style)
 
     async def click(self, action, ix):
         t = partial(tr, self.music.bot.settings.default)
@@ -70,13 +81,13 @@ class MusicView(nc.ui.View):
                 raise MediaError("expired")
             if action == "stop":
                 await ix.response.send_message(
-                    t("stop_prompt"),
+                    embed=nc.Embed(description=t("stop_prompt"), colour=WARN),
                     view=Confirm(self.music, ix, player, t, "stop"),
                     ephemeral=True,
                 )
             elif action == "queue":
                 view = Queue(self.music, ix, player, t)
-                await ix.response.send_message(view.render(), view=view, ephemeral=True)
+                await ix.response.send_message(embed=view.render(), view=view, ephemeral=True)
             elif action == "ai":
                 if self.music.bot.get_cog("AI"):
                     from .mood import Mood
@@ -96,11 +107,18 @@ class Private(nc.ui.View):
         super().__init__(timeout=90)
         self.music, self.player, self.t = music, player, t
         self.owner, self.guild = ix.user.id, ix.guild_id
+        self.text = ix.channel.id
+        self.binding = music.bot.storage.bindings.get(ix.guild_id, "music")
         self.channel = player.voice.channel.id
         self.used = False
 
     def check(self, ix):
-        if self.used or self.is_finished() or (ix.user.id, ix.guild_id) != (self.owner, self.guild):
+        if (
+            self.used
+            or self.is_finished()
+            or (ix.user.id, ix.guild_id, ix.channel.id) != (self.owner, self.guild, self.text)
+            or self.music.bot.storage.bindings.get(ix.guild_id, "music") is not self.binding
+        ):
             raise MediaError("expired")
         if (
             self.music.require(ix) is not self.player
@@ -120,11 +138,14 @@ class Private(nc.ui.View):
     async def finish(self, ix, content):
         self.used = True
         self.stop()
-        await ix.response.edit_message(content=content, view=None)
+        await ix.response.edit_message(content=content, embed=None, view=None)
 
     def select(self, row, key, options):
         item = nc.ui.StringSelect(
-            custom_id=f"eb:mu:{key}:{self.id}", placeholder=self.t(key), options=options, row=row
+            custom_id=component_id(self, "mu", key),
+            placeholder=self.t(key),
+            options=options,
+            row=row,
         )
         item.callback = partial(self.dispatch, key)
         self.add_item(item)
@@ -140,9 +161,14 @@ class Confirm(Private):
         super().__init__(music, ix, player, t)
         self.version = revision(player)
         button(
-            self, "confirm_" + action, None, t("confirm"), 0, self.dispatch, nc.ButtonStyle.danger
+            self,
+            "confirm_" + action,
+            t("confirm"),
+            self.dispatch,
+            module="mu",
+            style=nc.ButtonStyle.danger,
         )
-        button(self, "cancel", None, t("cancel"), 0, self.dispatch)
+        button(self, "cancel", t("cancel"), self.dispatch, module="mu")
 
     async def handle(self, action, ix):
         if action == "cancel":
@@ -170,7 +196,7 @@ class Confirm(Private):
                 result = self.t("expired")
             except Exception:
                 result = self.t("failed")
-            await ix.edit_original_message(content=result, view=None)
+            await ix.edit_original_message(content=result, embed=None, view=None)
         else:
             self.player.control("stop")
             await self.finish(ix, self.t("ok"))
@@ -210,24 +236,23 @@ class Queue(Private):
             self.select(2, "remove", options)
         else:
             lines.append(self.t("nothing"))
-        button(
-            self, "back", "◀", self.t("previous_page"), 0, self.dispatch, disabled=self.page == 0
-        )
+        button(self, "back", None, self.dispatch, module="mu", emoji="◀", disabled=self.page == 0)
+        button(self, "page", f"{self.page + 1}/{pages}", self.dispatch, module="mu", disabled=True)
         button(
             self,
             "next",
-            "▶",
-            self.t("next_page"),
-            0,
+            None,
             self.dispatch,
+            module="mu",
+            emoji="▶",
             disabled=self.page >= pages - 1,
         )
-        return "\n".join(lines)
+        return nc.Embed(title=lines[0], description="\n".join(lines[1:]), colour=INFO)
 
     async def handle(self, action, ix):
         if action in ("back", "next"):
             self.page += 1 if action == "next" else -1
-            await ix.response.edit_message(content=self.render(), view=self)
+            await ix.response.edit_message(embed=self.render(), view=self)
             return
         value = ix.data["values"][0]
         if action == "remove" and value.startswith("c"):

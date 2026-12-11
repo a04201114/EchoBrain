@@ -7,13 +7,15 @@ from time import monotonic
 import nextcord as nc
 from nextcord.ext import commands
 
-from ..i18n import option, personal, reason, slash, tr
+from ..i18n import localized, option, personal, reason, slash, tr
 from ..music.player import Player
 from ..music.sources import parse
 from ..music.sources.youtube import search_youtube
 from ..music.tracks import MediaError
+from ..storage.bindings import Binding
 from ..ui.music_views import Confirm, MusicView, Results
-from ..ui.theme import display, panel_embed
+from ..ui.theme import WARN, display, panel_embed
+from .bindings import binding_command
 
 
 def channel(ix):
@@ -31,8 +33,66 @@ class Music(commands.Cog):
         self.locks = defaultdict(asyncio.Lock)
         self.workers = {}
 
-    def require(self, ix):
+    @slash("music")
+    async def music(self, ix: nc.Interaction):
+        pass
+
+    @music.subcommand(**localized("bind"))
+    async def bind(
+        self,
+        ix: nc.Interaction,
+        voice_channel: nc.VoiceChannel = option(
+            "voice_channel", required=False, default=None, channel_types=[nc.ChannelType.voice]
+        ),
+    ):
+        await self.configure(ix, "bind", voice_channel)
+
+    @music.subcommand(**localized("unbind"))
+    async def unbind(self, ix: nc.Interaction):
+        await self.configure(ix, "unbind")
+
+    @music.subcommand(**localized("status"))
+    async def status(self, ix: nc.Interaction):
+        await self.configure(ix, "status")
+
+    @binding_command("music")
+    async def configure(self, ix, t, action, voice=None):
+        g = ix.guild_id
+        bindings = self.bot.storage.bindings
+        async with self.locks[g]:
+            if action == "bind":
+                if voice is not None:
+                    if not isinstance(voice, nc.VoiceChannel) or voice.guild.id != g:
+                        return t("invalid")
+                    if g in self.players and self.players[g].voice.channel.id != voice.id:
+                        return t("music_busy")
+                route = Binding(ix.channel.id, voice.id if voice else None)
+                if not await bindings.set(g, "music", route):
+                    return t("binding_conflict")
+                old = self.panels.get(g)
+                if old and old.channel.id != route.channel:
+                    self.panels.pop(g)
+                    with suppress(nc.HTTPException):
+                        await old.edit(view=None)
+            elif action == "unbind":
+                await bindings.set(g, "music", None)
+            route = bindings.get(g, "music")
+            if not route:
+                return t("music_unbound")
+            voice_text = f"<#{route.voice}>" if route.voice else t("music_any_voice")
+            return t("music_bound", channel=route.channel, voice=voice_text)
+
+    def permitted_channel(self, ix):
+        route = self.bot.storage.bindings.get(ix.guild_id, "music")
+        if route and route.channel != ix.channel.id:
+            raise MediaError("music_restricted")
         ch = channel(ix)
+        if route and route.voice and ch.id != route.voice:
+            raise MediaError("music_restricted")
+        return ch
+
+    def require(self, ix):
+        ch = self.permitted_channel(ix)
         p = self.players.get(ix.guild_id)
         if not p or p.closed or not p.voice.is_connected():
             raise MediaError("expired")
@@ -47,7 +107,7 @@ class Music(commands.Cog):
     async def connect(self, ix):
         g = ix.guild_id
         async with self.locks[g]:
-            ch = channel(ix)
+            ch = self.permitted_channel(ix)
             if g not in self.players:
                 voice = ix.guild.voice_client
                 if voice and voice.channel.id != ch.id:
@@ -62,7 +122,7 @@ class Music(commands.Cog):
         locale = await self.bot.storage.languages.get(g, default=self.bot.settings.default)
         return dict(
             embed=panel_embed(p, locale),
-            view=MusicView(self, locale, p.state.repeat, p.state.shuffle),
+            view=MusicView(self, locale, p),
         )
 
     async def publish(self, ix, p, force=False):
@@ -134,7 +194,10 @@ class Music(commands.Cog):
         p = self.players.get(g)
         if not p:
             return
-        bot_left = member.id == self.bot.user.id and not after.channel
+        route = self.bot.storage.bindings.get(g, "music")
+        bot_left = member.id == self.bot.user.id and (
+            not after.channel or (route and route.voice and after.channel.id != route.voice)
+        )
         empty = (
             before.channel
             and p.voice.channel
@@ -181,7 +244,7 @@ class Music(commands.Cog):
                 return
             await ix.response.defer(ephemeral=True)
             t = await personal(self.bot, ix)
-            channel(ix)
+            self.permitted_channel(ix)
             g = ix.guild_id
             repo = self.bot.storage.playlists
             if g in self.players:
@@ -224,7 +287,12 @@ class Music(commands.Cog):
             elif action == "list":
                 names = await repo.names(g)
                 content = "\n".join(display(n) for n in names) or t("nothing")
-            await ix.edit_original_message(content=content, view=view)
+            if action == "leave":
+                await ix.edit_original_message(
+                    embed=nc.Embed(description=content, colour=WARN), view=view
+                )
+            else:
+                await ix.edit_original_message(content=content, view=view)
         except Exception as error:
             with suppress(nc.HTTPException):
                 if ix.response.is_done():

@@ -11,20 +11,14 @@ from io import BytesIO
 import nextcord as nc
 from nextcord.ext import commands
 
-from ..i18n import personal, tr
+from ..i18n import localized, option, personal, slash, tr
 from ..lifecycle import managed
 from ..models import complete, pages
+from ..storage.bindings import Binding
 from ..storage.direct import direct_text
 from ..ui.forms import Form, button, direct, is_owner, select
-from ..ui.theme import display
-
-COLORS = {
-    "OpenAI": 0x10A37F,
-    "Gemini": 0x4285F4,
-    "Claude": 0xD97757,
-    "DeepSeek": 0x4D6BFE,
-    "Ollama": 0x62666A,
-}
+from ..ui.theme import BRAND, IDLE, display
+from .bindings import binding_command, manager, owner
 
 
 @dataclass
@@ -34,11 +28,12 @@ class Workspace:
     persona: str
     card: int | None
     archived: bool
+    shared: bool = False
 
     def embed(self, t):
         return nc.Embed(
             title=t("workspace_title") + " · " + self.model,
-            colour=COLORS[self.model],
+            colour=IDLE if self.archived else BRAND,
             description=t("role") + " · " + (display(self.persona, 500) or t("standard")),
         )
 
@@ -57,16 +52,27 @@ class Turn:
 
 
 class Card(nc.ui.View):
-    def __init__(self, cog, t):
+    def __init__(self, cog, t, current=None):
         super().__init__(timeout=None, prevent_update=False)
-        select(self, "model", t("model"), cog.bot.settings.models, cog.action, row=0)
-        for key in ("role", "export", "clear", "archive"):
+        select(
+            self,
+            "model",
+            t("model"),
+            cog.bot.settings.models,
+            cog.action,
+            row=0,
+            module="ai",
+            current=current or cog.bot.settings.model,
+        )
+        for key, emoji in zip(("role", "export", "clear", "archive"), ("🎭", "📤", "🧹", "📦")):
             button(
                 self,
                 key,
                 t(key),
                 cog.action,
                 row=1,
+                module="ai",
+                emoji=emoji,
                 style=nc.ButtonStyle.danger if key == "clear" else nc.ButtonStyle.secondary,
             )
 
@@ -74,11 +80,14 @@ class Card(nc.ui.View):
 class Reply(nc.ui.View):
     def __init__(self, cog, t, version=0, count=1):
         super().__init__(timeout=None, prevent_update=False)
-        button(self, "retry", t("retry"), cog.action)
-        button(self, "back", "◀", cog.action, disabled=version == 0)
-        button(self, "next", "▶", cog.action, disabled=version == count - 1)
-        button(self, "copy", t("copy"), cog.action)
-        select(self, "other", t("other"), cog.bot.settings.models, cog.action)
+        button(self, "retry", t("retry"), cog.action, module="ai", emoji="🔄")
+        button(self, "back", None, cog.action, module="ai", emoji="◀", disabled=version == 0)
+        button(self, "version", f"{version + 1}/{count}", cog.action, module="ai", disabled=True)
+        button(
+            self, "next", None, cog.action, module="ai", emoji="▶", disabled=version == count - 1
+        )
+        button(self, "copy", t("copy"), cog.action, module="ai", emoji="📋")
+        select(self, "other", t("other"), cog.bot.settings.models, cog.action, module="ai")
 
 
 class AI(commands.Cog):
@@ -86,6 +95,7 @@ class AI(commands.Cog):
         self.bot = bot
         self.db = bot.storage.db
         self.locks = defaultdict(asyncio.Lock)
+        self.bindings = bot.storage.bindings
         self.direct = bot.storage.direct
         self.locks[0, bot.settings.owner_id] = self.direct.lock
         t = partial(tr, bot.settings.default)
@@ -95,6 +105,12 @@ class AI(commands.Cog):
     def key(self, channel, author):
         if isinstance(channel, nc.DMChannel) and author.id == self.bot.settings.owner_id:
             return (0, author.id)
+        if isinstance(channel, nc.TextChannel):
+            if not self.bindings.get(channel.guild.id, "ai", channel.id):
+                return None
+            perms = channel.permissions_for(author)
+            if perms.view_channel and perms.send_messages and perms.read_message_history:
+                return (channel.guild.id, channel.id)
         if isinstance(channel, nc.Thread) and not channel.archived:
             try:
                 perms = channel.permissions_for(author)
@@ -104,7 +120,78 @@ class AI(commands.Cog):
                 return (channel.guild.id, channel.id)
         return None
 
+    @slash("ai_command", name="ai")
+    async def ai(self, ix: nc.Interaction):
+        pass
+
+    @ai.subcommand(**localized("bind"))
+    async def bind(
+        self,
+        ix: nc.Interaction,
+        model: str = nc.SlashOption(**localized("ai_model", "model"), required=False, default=None),
+        persona: str = option("persona", required=False, default=None, max_length=1000),
+        auto_chat: bool = option("auto_chat", required=False, default=None),
+    ):
+        await self.configure(ix, "bind", model, persona, auto_chat)
+
+    @ai.subcommand(**localized("unbind"))
+    async def unbind(self, ix: nc.Interaction):
+        await self.configure(ix, "unbind")
+
+    @ai.subcommand(**localized("status"))
+    async def status(self, ix: nc.Interaction):
+        await self.configure(ix, "status")
+
+    def can_configure(self, ix):
+        resolved = getattr(ix, "permissions", None)
+        if resolved and not (resolved.view_channel and resolved.read_message_history):
+            return False
+        if isinstance(ix.channel, nc.Thread):
+            return self.interaction_key(ix) == (ix.guild_id, ix.channel.id)
+        perms = ix.channel.permissions_for(ix.user)
+        return perms.view_channel and perms.send_messages and perms.read_message_history
+
+    @binding_command("ai")
+    async def configure(self, ix, t, action, model=None, persona=None, auto_chat=None):
+        key = ix.guild_id, ix.channel.id
+        async with self.locks[key]:
+            route = self.bindings.get(key[0], "ai", key[1])
+            if action == "unbind":
+                await self.bindings.set(key[0], "ai", None, key[1])
+                return t("ai_unbound")
+            if action == "bind":
+                if not self.can_configure(ix):
+                    return t("denied")
+                if isinstance(ix.channel, nc.Thread):
+                    existing = await self.workspace_for(key)
+                    if existing and not existing.archived and not existing.shared:
+                        return t("personal_active")
+                if model is None:
+                    model = route.model if route else self.bot.settings.model
+                if model not in self.bot.settings.models:
+                    return t("model_invalid", models=", ".join(self.bot.settings.models))
+                if persona is None:
+                    persona = route.persona if route else ""
+                if auto_chat is None:
+                    auto_chat = bool(route.auto_chat) if route else False
+                if len(persona) > 1000 or type(auto_chat) is not bool:
+                    return t("invalid")
+                route = Binding(key[1], model=model, persona=persona.strip(), auto_chat=auto_chat)
+                if not await self.bindings.set(key[0], "ai", route, key[1]):
+                    return t("binding_conflict")
+            if not route:
+                return t("ai_unbound")
+            return t(
+                "ai_bound",
+                model=route.model,
+                persona=display(route.persona, 500) or t("standard"),
+                auto=t("on" if route.auto_chat else "off"),
+            )
+
     async def workspace_for(self, key):
+        route = self.bindings.get(key[0], "ai", key[1])
+        if route:
+            return Workspace(0, route.model, route.persona, None, not route.auto_chat, shared=True)
         rows = await self.db.execute_fetchall(
             "SELECT creator,model,persona,card,archived FROM workspace WHERE guild=? AND thread=?",
             key,
@@ -114,19 +201,23 @@ class AI(commands.Cog):
     def interaction_key(self, ix):
         if ix.guild_id is None:
             return (0, ix.user.id) if is_owner(self.bot, ix) else None
-        return self.key(ix.channel, ix.user)
+        key = self.key(ix.channel, ix.user)
+        return key if key and key[0] == ix.guild_id else None
 
     async def save(self, key, ws):
+        if ws.shared:
+            raise ValueError("Shared settings belong to bindings")
         await self.db.execute(
             "INSERT OR REPLACE INTO workspace VALUES(?,?,?,?,?,?,?)",
             (*key, ws.creator, ws.model, ws.persona, ws.card, ws.archived),
         )
 
     async def history(self, key, limit=20):
+        shared = self.bindings.get(key[0], "ai", key[1]) is not None
         rows = await self.db.execute_fetchall(
             """SELECT id,prompt,versions,current,messages FROM turn
-            WHERE guild=? AND thread=? ORDER BY id DESC LIMIT ?""",
-            (*key, limit),
+            WHERE guild=? AND thread=? AND shared=? ORDER BY id DESC LIMIT ?""",
+            (*key, shared, limit),
         )
         return [Turn(i, p, json.loads(v), c, json.loads(m)) for i, p, v, c, m in reversed(rows)]
 
@@ -136,14 +227,20 @@ class AI(commands.Cog):
         await ix.response.defer(ephemeral=True)
         t = await personal(self.bot, ix)
         key = self.interaction_key(ix)
-        if not key or (
-            key[0]
-            and ix.channel.owner_id != ix.user.id
-            and not ix.channel.permissions_for(ix.user).manage_threads
+        if (
+            not key
+            or (key[0] and not isinstance(ix.channel, nc.Thread))
+            or (
+                key[0]
+                and ix.channel.owner_id != ix.user.id
+                and not ix.channel.permissions_for(ix.user).manage_threads
+            )
         ):
             return await ix.edit_original_message(content=t("workspace_only"))
         async with self.locks[key]:
             try:
+                if self.bindings.get(key[0], "ai", key[1]):
+                    return await ix.edit_original_message(content=t("shared_active"))
                 if not key[0] and (await self.direct.get(ix.user.id))[0] == "mail":
                     return await ix.edit_original_message(content=t("unbind_first"))
                 ws = await self.workspace_for(key) or Workspace(
@@ -152,7 +249,7 @@ class AI(commands.Cog):
                 if ws.model not in self.bot.settings.models:
                     ws.model = self.bot.settings.model
                 old = ws.card
-                card = await ix.channel.send(embed=ws.embed(t), view=Card(self, t))
+                card = await ix.channel.send(embed=ws.embed(t), view=Card(self, t, ws.model))
                 try:
                     await card.pin()
                 except Exception:
@@ -187,6 +284,14 @@ class AI(commands.Cog):
         async with self.locks[key]:
             ws = await self.workspace_for(key)
             if not ws or ws.archived:
+                return
+            if ws.shared and (
+                ws.model not in self.bot.settings.models
+                or getattr(msg, "type", nc.MessageType.default)
+                not in (nc.MessageType.default, nc.MessageType.reply)
+            ):
+                return
+            if not ws.shared and isinstance(msg.channel, nc.TextChannel):
                 return
             if not key[0] and not await self.direct.claim(msg, "ai"):
                 return
@@ -268,7 +373,7 @@ class AI(commands.Cog):
             with suppress(nc.NotFound):
                 await ch.get_partial_message(mid).delete()
         await self.db.execute(
-            "INSERT OR REPLACE INTO turn VALUES(?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO turn VALUES(?,?,?,?,?,?,?,?)",
             (
                 turn.id,
                 *key,
@@ -276,6 +381,7 @@ class AI(commands.Cog):
                 json.dumps(turn.versions, ensure_ascii=False),
                 turn.current,
                 json.dumps(ids),
+                self.bindings.get(key[0], "ai", key[1]) is not None,
             ),
         )
 
@@ -289,17 +395,18 @@ class AI(commands.Cog):
             if not key[0] and (await self.direct.get(ix.user.id))[:2] != ("ai", ix.channel.id):
                 return await ix.response.send_message(t("stale"), ephemeral=True)
             ws = await self.workspace_for(key)
-            if (
-                not ws
-                or ws.archived
-                or (
-                    ws.creator != ix.user.id
-                    and (not key[0] or not ix.channel.permissions_for(ix.user).manage_threads)
+            reply_action = action in ("retry", "other", "copy", "back", "next")
+            if not ws or ws.archived:
+                return await ix.response.send_message(t("denied"), ephemeral=True)
+            if ws.shared:
+                allowed = reply_action and (manager(ix) or owner(self.bot, ix))
+            else:
+                allowed = ws.creator == ix.user.id or (
+                    key[0] and ix.channel.permissions_for(ix.user).manage_threads
                 )
-            ):
+            if not allowed:
                 return await ix.response.send_message(t("denied"), ephemeral=True)
             latest = await self.history(key, 1)
-            reply_action = action in ("retry", "other", "copy", "back", "next")
             expected = (latest[-1].messages[-1] if latest else None) if reply_action else ws.card
             if not expected or (card or ix.message.id) != expected:
                 return await ix.response.send_message(t("stale"), ephemeral=True)
@@ -309,6 +416,8 @@ class AI(commands.Cog):
                         t("role"),
                         partial(self.action, "set_role", card=ws.card),
                         (t("role"), 1000, ws.persona),
+                        module="ai",
+                        action="role",
                     )
                 )
             await ix.response.defer(ephemeral=True, with_message=True)
@@ -341,15 +450,20 @@ class AI(commands.Cog):
                     if action == "clear":
                         if latest:
                             await self.remove_controls(ix.channel, latest[-1])
-                        await self.db.execute("DELETE FROM turn WHERE guild=? AND thread=?", key)
+                        await self.db.execute(
+                            "DELETE FROM turn WHERE guild=? AND thread=? AND shared=0", key
+                        )
                     elif action == "archive":
                         if latest:
                             await self.remove_controls(ix.channel, latest[-1])
+                        ws.archived = True
+                        await ix.channel.get_partial_message(ws.card).edit(
+                            embed=ws.embed(t), view=None
+                        )
                         if key[0]:
                             await ix.channel.edit(archived=True)
                         else:
                             await self.direct.set(ix, "off")
-                        ws.archived = True
                     elif action == "model":
                         ws.model = alias
                     elif action == "set_role":
@@ -359,7 +473,7 @@ class AI(commands.Cog):
                     await self.save(key, ws)
                     if not ws.archived:
                         await ix.channel.get_partial_message(ws.card).edit(
-                            embed=ws.embed(t), view=Card(self, t)
+                            embed=ws.embed(t), view=Card(self, t, ws.model)
                         )
                 await ix.edit_original_message(content=t("ok"))
             except Exception:

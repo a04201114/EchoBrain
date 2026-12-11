@@ -13,7 +13,7 @@ from nextcord.ext import commands
 from ..i18n import localized, option, personal, slash
 from ..lifecycle import managed
 from ..ui.forms import Form, button, select
-from ..ui.theme import BRAND, display
+from ..ui.theme import BRAND, ERROR, display
 
 RATIOS = ("1:1", "16:9", "9:16", "4:3", "3:4")
 FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
@@ -93,10 +93,10 @@ class Controls(nc.ui.View):
         super().__init__(timeout=600)
         self.cog, self.req, self.t = cog, req, t
         self.owner = (ix.user.id, ix.guild_id, ix.channel.id)
-        button(self, "variant", t("variant"), self.click)
-        button(self, "rewrite", t("rewrite"), self.click)
+        button(self, "variant", t("variant"), self.click, module="img")
+        button(self, "rewrite", t("rewrite"), self.click, module="img")
         self.add_item(nc.ui.Button(label=t("original"), url=url, row=0))
-        select(self, "ratio", t("ratio"), RATIOS, self.click)
+        select(self, "ratio", t("ratio"), RATIOS, self.click, module="img")
 
     async def click(self, action, ix, prompt=None):
         if self.is_finished() or self.owner != (ix.user.id, ix.guild_id, ix.channel.id):
@@ -107,6 +107,8 @@ class Controls(nc.ui.View):
                     self.t("rewrite"),
                     partial(self.click, "submit"),
                     (self.t("prompt"), 1500, self.req.prompt),
+                    module="img",
+                    action="rewrite",
                 )
             )
         ratio = ix.data["values"][0] if action == "ratio" else self.req.ratio
@@ -184,7 +186,7 @@ class Image(commands.Cog):
             await ix.edit_original_message(
                 embed=nc.Embed(
                     description=t("invalid_image" if isinstance(error, ValueError) else "failed"),
-                    colour=0xED4245,
+                    colour=ERROR,
                 ),
                 attachments=[],
                 view=None,

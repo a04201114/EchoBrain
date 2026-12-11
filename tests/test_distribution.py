@@ -36,5 +36,10 @@ def test_disabled_extensions(monkeypatch, name):
     monkeypatch.setenv("DEFAULT_LOCALE", "ja")
     assert not Settings.from_env().extensions
     monkeypatch.setenv("ENABLE_" + name.upper(), "true")
-    with pytest.raises(ValueError):
-        Settings.from_env()
+    if name == "knowledge":
+        assert Settings.from_env().extensions == {"knowledge"}
+    elif name == "dev_bridge":
+        assert not Settings.from_env().extensions
+    else:
+        with pytest.raises(ValueError):
+            Settings.from_env()

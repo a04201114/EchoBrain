@@ -20,17 +20,17 @@ def translations(key):
     return {loc: tr(loc, key) for loc in LANGUAGES}
 
 
-def localized(key):
+def localized(key, name=None):
     return dict(
-        name=key,
+        name=name or key,
         description=tr("en-US", key + "_desc"),
         name_localizations=translations(key),
         description_localizations=translations(key + "_desc"),
     )
 
 
-def slash(key):
-    return nc.slash_command(**localized(key), contexts=[nc.InteractionContextType.guild])
+def slash(key, name=None):
+    return nc.slash_command(**localized(key, name), contexts=[nc.InteractionContextType.guild])
 
 
 def option(key, values=(), **kwargs):
@@ -54,6 +54,7 @@ def reason(error):
             "invalid",
             "expired",
             "voice",
+            "music_restricted",
             "join",
             "playlist_limit",
             "capacity",

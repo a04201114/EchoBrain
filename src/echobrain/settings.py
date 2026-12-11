@@ -18,12 +18,14 @@ def number(key):
     value = os.getenv(key)
     if not value:
         return None
-    if not value.isdecimal() or not 0 < int(value) < 2**63:
+    if not re.fullmatch(r"[1-9][0-9]{0,18}", value) or not 0 < int(value) < 2**63:
         raise ValueError("Invalid " + key)
     return int(value)
 
 
 def enabled(name):
+    if name == "dev_bridge":
+        return os.getenv("DEV_BRIDGE_ENABLED", "").lower() == "true"
     legacy = "ENABLE_" + name.upper()
     flag = os.getenv(name.upper() + "_ENABLED", os.getenv(legacy, "false"))
     if flag.lower() not in ("1", "true", "yes", "0", "false", "no", ""):
@@ -78,6 +80,10 @@ class Settings:
     def __post_init__(self):
         if self.default not in LANGUAGES or self.extensions.difference(FUTURE):
             raise ValueError("Invalid configuration")
+        if self.owner_id is not None and (
+            type(self.owner_id) is not int or not 0 < self.owner_id < 2**63
+        ):
+            raise ValueError("Invalid OWNER_DISCORD_ID")
         if self.extensions & {"dotmail", "dev_bridge"} and not self.owner_id:
             raise ValueError("Missing OWNER_DISCORD_ID")
         if "dotmail" in self.extensions and not self.mail:
@@ -90,8 +96,10 @@ class Settings:
             and not self.workspace.is_junction()
         ):
             raise ValueError("Invalid DEV_WORKSPACE")
-        if "knowledge" in self.extensions and not (self.inbox_channel and self.inbox_guild):
-            raise ValueError("Missing inbox IDs")
+        if "knowledge" in self.extensions and (self.inbox_channel is None) != (
+            self.inbox_guild is None
+        ):
+            raise ValueError("Provide both inbox IDs or neither")
         if "image" in self.extensions and not (self.gemini_key and self.image_model):
             raise ValueError("Missing image settings")
         if "ai" in self.extensions and (
