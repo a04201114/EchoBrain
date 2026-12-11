@@ -2,38 +2,43 @@
 
 🌐 [English](../README.md) | [繁體中文](README.zh-TW.md) | **日本語**
 
-**EchoBrain** は、Python と Nextcord 3.2.0 で構築された MIT ライセンスのセルフホスト型 Discord ボットです。ネイティブ Embed パネルを備えた音楽再生機能（DAVE エンドツーエンド暗号化音声 + FFmpeg Opus）を核とし、5 つのオプトイン型 Milestone 2 モジュール（マルチ AI スレッドワークスペース、Google Nano Banana 画像生成・編集、オーナー専用 SMTP/IMAP DM メールブリッジ、プライベート `#inbox` セカンドブレイン＋`/recall`、読み取り専用 Orca 開発ブリッジ）を搭載しています。データは SQLite に保存され、英語・繁體中文・日本語の 3 言語に対応しています。
+**EchoBrain** は、Python と Nextcord 3.2.0 で構築された MIT ライセンスのセルフホスト型 Discord ボットです。ネイティブ Embed パネルを備えた音楽再生機能（DAVE エンドツーエンド暗号化音声 + FFmpeg Opus）を核とし、5 つのオプトイン型 Milestone 2 モジュール（マルチ AI チャンネル／スレッドワークスペース、Google Nano Banana 画像生成・編集、オーナー専用 SMTP/IMAP DM メールブリッジ、プライベート `#inbox` セカンドブレイン＋`/recall`、読み取り専用 Orca 開発ブリッジ）を搭載しています。SQLite（スキーマ v4）、Discord コマンド内の永続チャンネルバインド、プライベート対話型 UI v2 パネル、および英語・繁體中文・日本語の 3 言語に対応しています。
 
 ## 主な特徴
 
 - **セキュア・バイ・デフォルト**：5 つの Milestone 2 モジュール（`ai`、`image`、`dotmail`、`knowledge`、`dev_bridge`）はすべて初期状態で無効（`false`）。Docker Compose は非 root（`10001:10001`）、読み取り専用ルート FS、`cap_drop: [ALL]`、`no-new-privileges`、インバウンドポート不要で動作します。
+- **Discord 内での永続チャンネルバインド（SQLite v4）**：`/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）でチャンネルバインドを直接管理。モジュール間の競合を自動防止し、プライベート設定パネルを提供します（`dotmail` はオーナー DM 専用の `/dotbind` のままです）。
+- **プライベート対話型 UI v2**：`/lang`、各種バインド状態パネル、ページネーション対応 `/recall` カード（任意で `🧠` プライベート AI 質問に対応）をユーザー固有のプライベートパネルとして提供し、音楽・AI・メールカードの操作も刷新しています。
 - **ネイティブ Discord 音楽パネル**：YouTube、Bilibili、サーバーごとに隔離されたローカル音声を Nextcord 3.2.0 の DAVE 音声経路で再生。
-- **マルチ AI ワークスペース**：LiteLLM 経由で `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` に対応。ストリーミングプレビュー、バージョン履歴切替、ペルソナ設定、Markdown エクスポートを備えます。
+- **マルチ AI ワークスペース＆バインドチャンネル**：LiteLLM 経由で `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` に対応。個人スレッド／DM の `/workspace` と共有 `/ai bind` チャンネルの両方をサポート。
 - **Google Nano Banana 画像生成**：`google-genai` を用いた `/image generate`・`/image edit` を提供。アスペクト比指定と 10 分間の対話的な再生成・編集に対応。
-- **オーナー DM メールブリッジ（`dotmail`）**：明示的同意に基づく SMTP/IMAP 双方向ブリッジ。単発送信、DM 自動転送の切替、IMAP アラートカードを搭載。
-- **プライベート・セカンドブレイン（`knowledge`）**：プライベート `#inbox` を自動インデックス化し、SQLite FTS5 + ローカル疎ベクトル（さらに任意でローカル ONNX 埋め込み）による `/recall` 検索を実現。
-- **3 言語 i18n（`lang`）**：コマンド名・オプション・UI を `zh-TW`、`en-US`、`ja` に完全対応。個人設定とサーバー設定を独立管理できます。
+- **オーナー DM メールブリッジ（`dotmail`）**：明示的同意に基づく SMTP/IMAP 双方向ブリッジ。`/dot`、`dot:<本文>`、`/dotbind`、IMAP アラートカードを搭載。
+- **プライベート・セカンドブレイン（`knowledge`）**：プライベート `#inbox` を自動インデックス化し、SQLite FTS5 + ローカル疎ベクトル（任意でローカル ONNX 埋め込み）によるページネーション付き `/recall` 検索を実現。
+- **3 言語 i18n（`lang`）**：コマンド名・オプション・UI を `zh-TW`、`en-US`、`ja` に完全対応。
 
 ---
 
-## 機能モジュール一覧
+## 機能モジュール・コマンド一覧
 
 ### コアモジュール（常時有効）
 
 #### 1. 音楽再生（`music`）
-Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレイリストと言語設定は SQLite に保存され、再生位置・キュー・履歴はメモリ上にのみ保持されます。
+Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレイリスト・チャンネルバインド・言語設定は SQLite に保存され、再生位置・キュー・履歴はメモリ上にのみ保持されます。
 
-| コマンド | 概要 |
-| --- | --- |
-| `/play` | サーバー用ローカル曲名、または単一の YouTube / Bilibili HTTPS 動画 URL を追加。 |
-| `/search` | 1〜120 文字で YouTube を検索し、プライベートメニューから選択して追加（最大 10 件）。 |
-| `/panel` | 現在のテキストチャンネルに共有操作パネルを作成（旧パネルは無効化）。再起動後の再作成にも使用。 |
-| `/playlist` | `list`（一覧）、`save`（現在曲＋キュー保存）、`load`（順次追加）、`delete`（削除）。`list` 以外は `name` 必須、`delete` には「サーバー管理」権限が必要。 |
-| `/leave` | プライベート確認後にキューを消去し、ボイスチャンネルから切断してリソースを解放。 |
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/music bind [voice_channel]` | **サーバー管理** | 音楽コマンドを現在のテキストチャンネルにバインド（任意で特定のボイスチャンネルも指定可能）。 |
+| `/music unbind` | **サーバー管理** | サーバーの音楽チャンネルバインドを解除。 |
+| `/music status` | **サーバー管理** | プライベート UI v2 パネルを開き、状態確認・バインド／解除・ボイスチャンネル切替・任意ボイス許可を操作。 |
+| `/play` | 同一ボイスチャンネル | サーバー用ローカル曲名、または単一の YouTube / Bilibili HTTPS 動画 URL を追加。 |
+| `/search` | 同一ボイスチャンネル | 1〜120 文字で YouTube を検索し、プライベートメニューから選択して追加（最大 10 件）。 |
+| `/panel` | 同一ボイスチャンネル | 現在のテキストチャンネルに共有操作パネルを作成（旧パネルは無効化）。再起動後の再作成にも使用。 |
+| `/playlist` | 同一ボイスチャンネル（`delete` は**サーバー管理**） | `list`（一覧）、`save`（現在曲＋キュー保存）、`load`（順次追加）、`delete`（削除）。`list` 以外は `name` 必須。 |
+| `/leave` | 同一ボイスチャンネル | プライベート警告カードで確認後、キューを消去して切断しリソースを解放。 |
 
 - **パネル 1 列目**：`⏮` 前の曲、`⏯` 一時停止/再開、`⏭` スキップ、`🔁`/`🔂` リピート（オフ / 1 曲 / 全曲）、`⏹` 停止＆キュー消去（確認あり）。
 - **パネル 2 列目**：`📜` キュー表示（プライベート、1 ページ 5 曲、ジャンプ／削除可能）、`🔀` シャッフル、`🔉`/`🔊` 音量調整（0〜150%、10% 刻み。現在位置から Opus エンコードを再起動するため一時的に途切れる場合があります）、`✨` AI ムード選曲（`ENABLE_AI=true` 時、既定 AI モデルで 1〜5 曲を推薦し YouTube 検索結果をプレビュー後に追加）。
-- **操作・ライフサイクル制限**：音楽操作はボットと同じボイスチャンネル内のメンバーに限定。パネルは状態変化時および約 15 秒ごとに更新され、プライベートメニューは 90 秒でタイムアウトします。再生終了後約 2 分間の無操作、または最後の人間リスナー退出時に自動切断します。
+- **操作・ライフサイクル制限**：音楽操作はボットと同じボイスチャンネル内のメンバーに限定（`/music bind` 有効時はバインド先テキスト／ボイスチャンネルにも限定）。パネルは状態変化時および約 15 秒ごとに更新され、プライベートメニューは 90 秒でタイムアウトします。再生終了後約 2 分間の無操作、または最後の人間リスナー退出時に自動切断します。
 - **対応ソースとメディア制限**：
   - **YouTube**：`watch`、`shorts`、`youtu.be`（`yt-dlp` EJS 用に Deno 2.6 以上が必要）。
   - **Bilibili**：`BV`、`av` 動画 URL（分 P パラメータおよび短縮 URL は拒否）。
@@ -41,9 +46,10 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
   - **上限**：1 曲あたり最大 64 MiB・900 秒（`ffprobe` で検証）。オンライン音声は再生ごとの一時ディレクトリへダウンロードされ、終了・スキップ・失敗・切断時に削除されます。サーバーあたりプレイリスト最大 12 件（名前 1〜32 文字、最大 96,000 bytes、上書き不可）、キュー・プレイリスト各最大 20 曲、履歴最大 30 曲。
 
 #### 2. 言語設定（`lang`）
-| コマンド | 概要 |
-| --- | --- |
-| `/lang` | `scope`（`personal` または `server`）と `language`（`zh-TW`、`en-US`、`ja`）を設定。`server` には「サーバー管理」権限が必要。 |
+
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/lang [scope] [language]` | `personal`：全員；`server`：**サーバー管理** | 引数なしでプライベート UI v2 言語設定パネルを開きます。`scope`（`personal` / `server`）と `language`（`zh-TW`、`en-US`、`ja`）を両方指定して即時更新することも可能です。 |
 
 共有パネルはサーバー言語を使用します。プライベート応答は「個人設定 → サーバー設定 → `DEFAULT_LOCALE`（既定 `zh-TW`）」の順で決定され、個人設定はサーバーをまたいで適用されます。
 
@@ -53,7 +59,7 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 
 5 つのフラグはすべて既定 `false` です。必要な機能のみ環境変数で有効化してください。
 
-#### 3. マルチ AI スレッドワークスペース（`ai`）
+#### 3. マルチ AI バインドチャンネル＆スレッドワークスペース（`ai`）
 `ENABLE_AI=true` を設定し、`AI_MODEL` に以下のエイリアスのいずれかを指定します。クラウドモデルは対応する API キーが設定されている場合のみ選択メニューに表示されます。
 
 | エイリアス | モデル設定（既定値） | 接続・API キー設定 |
@@ -64,53 +70,63 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `DeepSeek` | `DEEPSEEK_MODEL`（`deepseek-chat`） | `DEEPSEEK_API_KEY` |
 | `Ollama` | `OLLAMA_MODEL`（`llama3.2`） | `OLLAMA_URL`（`http://127.0.0.1:11434`） |
 
-- **コマンド**：`/workspace` — スレッド作成者または「スレッドの管理」権限を持つメンバーがスレッド内で実行可能。`OWNER_DISCORD_ID` はボットとの 1 対 1 DM でも独立ワークスペースを開けます。
-- **ピン留めカード操作**：モデル切替、ペルソナ（システムプロンプト）編集、会話の Markdown エクスポート（`conversation.md`）、コンテキスト消去（Discord メッセージ自体は削除しません）、アーカイブ。
-- **応答操作**：同一モデルで再試行、別モデルで再試行、バージョン切替（`◀`/`▶`）、最新ターンの Markdown ダウンロード。プロバイダがトークン数を返さない場合、推定値に `~` が付きます。
-- **プライバシー注意**：スレッドで有効化すると、そのスレッドで閲覧・投稿可能なすべてのメンバーのメッセージが、ペルソナおよび直近 20 ターンの履歴とともに選択モデルへ送信されます。参加者に事前周知してください。
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/ai bind [model] [persona] [auto_chat]` | **サーバー管理** または `OWNER_DISCORD_ID`（閲覧・送信権限要） | 現在のテキストチャンネルまたはスレッドを共有 AI チャンネルにバインド。`persona` 最大 1000 文字、`auto_chat` は既定 `false`。 |
+| `/ai unbind` | **サーバー管理** または `OWNER_DISCORD_ID` | 現在のチャンネル／スレッドの共有 AI バインドを解除。 |
+| `/ai status` | **サーバー管理** または `OWNER_DISCORD_ID` | プライベート UI v2 パネルを開き、バインド管理・モデル切替・ペルソナ編集（`🎭`）・`🤖` 自動応答の切替を操作。 |
+| `/workspace` | スレッド作成者／**スレッドの管理**、または DM の `OWNER_DISCORD_ID` | 個人／スレッド AI ワークスペースを開始・再開し、ピン留めカード（`🎭` ペルソナ、`📤` `conversation.md` 出力、`🧹` コンテキスト消去、`📦` アーカイブ）を表示。 |
+
+- **⚠️ `auto_chat` 公開返信に関する注意**：`/ai bind` でバインドしたチャンネルまたはスレッドで `auto_chat=true` を有効にすると、**閲覧・投稿権限を持つすべてのメンバーの通常メッセージ・返信に対して AI が公開返信を行います**（ペルソナと直近 20 ターンの共有履歴を送信）。参加者へ必ず事前周知してください。共有チャンネル応答の操作ボタン（`🔄` 再試行、`◀`/`▶` バージョン切替、`📋` Markdown コピー、モデル切替）は**サーバー管理**または `OWNER_DISCORD_ID` に限定されます。
+- **ワークスペースと共有チャンネルの分離**：同一スレッドで個人 `/workspace` と `/ai bind` を併用することはできず、履歴も分離保存されます（`turn.shared`）。トークン数がプロバイダから返らない場合、推定値に `~` が付きます。
 
 #### 4. Google Nano Banana 画像生成・編集（`image`）
 `ENABLE_IMAGE=true`、`GEMINI_API_KEY`、`IMAGE_MODEL`（既定 `gemini-2.5-flash-image`）を設定します。
 
-| コマンド | 概要 |
-| --- | --- |
-| `/image generate` | `prompt`（1〜1500 文字）と任意の `ratio`（`1:1`、`16:9`、`9:16`、`4:3`、`3:4`）から画像を生成。 |
-| `/image edit` | 添付画像 `attachment`（静止画 PNG / JPEG / WebP、最大 8 MiB・2,000 万画素）を `prompt` と任意の `ratio` で編集。 |
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/image generate` | サーバーテキストチャンネル | `prompt`（1〜1500 文字）と任意の `ratio`（`1:1`、`16:9`、`9:16`、`4:3`、`3:4`）から画像を生成。 |
+| `/image edit` | サーバーテキストチャンネル | 添付画像 `attachment`（静止画 PNG / JPEG / WebP、最大 8 MiB・2,000 万画素）を `prompt` と任意の `ratio` で編集。 |
 
 結果はチャンネルに公開投稿されます（最大 4 枚、合計 8 MiB 上限）。実行者本人は 10 分間、バリエーション再生成、プロンプト修正、アスペクト比変更、元画像リンクの利用が可能です。
 
 #### 5. オーナー DM メールブリッジ（`dotmail`）
 `DOTMAIL_ENABLED=true`、`OWNER_DISCORD_ID`、`GPT_EMAIL`、`GPT_APP_PASSWORD`（アプリパスワード）、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`（既定 `[Dot]`）、`SMTP_HOST`（暗黙的 TLS 465）、`IMAP_HOST`（暗黙的 TLS 993）を設定します。
 
-**既定では自動転送されません。** 以下の操作はすべて `OWNER_DISCORD_ID` とボットの 1 対 1 DM に限定されます。
+**既定では自動転送されません。** サーバー用モジュールとは異なり、`dotmail` は `OWNER_DISCORD_ID` とボットの 1 対 1 DM に厳格限定されます。
 
-| コマンド / 入力 | 概要 |
-| --- | --- |
-| `/dot` または `dot:<本文>` | 単発メール送信（1〜4000 文字）。`dot:` プレフィックスは予約されており、メール無効時でも AI へ転送されません。 |
-| `/dotbind` | バインド状態を確認し、90 秒以内のボタン操作で DM 自動転送を有効化／解除。 |
+| コマンド / 入力 | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/dot` または `dot:<本文>` | `OWNER_DISCORD_ID`（DM 限定） | 単発メール送信（1〜4000 文字）。`dot:` プレフィックスは予約されており、メール無効時でも AI へ転送されません。 |
+| `/dotbind` | `OWNER_DISCORD_ID`（DM 限定） | 状態カードを確認し、90 秒以内の `📌`／`🔓` ボタン操作で DM 自動転送を有効化／解除。 |
 
 - バインド中は DM AI が一時停止し、通常のテキストと返信が指定アドレスへ自動送信されます（添付ファイル、空メッセージ、ボット、Webhook、システムイベント、`/`・`／`・`!`・`.`・`?` 始まりのコマンド文は除外）。バインド状態は SQLite に保存され、オーナーやメール設定変更後の再起動時は再確認が必要です。
 - SMTP 送信結果が不明な場合、自動再送は行いません。再送前に送信済みトレイを確認してください。
-- 60 秒ごとに `INBOX` を読み取り専用ポーリングし（1 バッチ最大 20 通、1 MiB 未満）、`DOT_TARGET_EMAIL` かつ件名が `DOT_SUBJECT`（`Re:` 可）で始まるメールを DM カードとして通知します。カードには**クイック返信**（`Reply-To` を無視し設定アドレス固定送信）、**完了**、**15 分後にスヌーズ**があり、DM 配送失敗時は最大 3 回再試行します。
+- 60 秒ごとに `INBOX` を読み取り専用ポーリングし（1 バッチ最大 20 通、1 MiB 未満）、`DOT_TARGET_EMAIL` かつ件名が `DOT_SUBJECT`（`Re:` 可）で始まるメールを DM カードとして通知します。カードには相対時刻と `✉️` **クイック返信**（`Reply-To` を無視し設定アドレス固定送信）、`✅` **完了**、`⏰` **15 分後にスヌーズ**があり、DM 配送失敗時は最大 3 回再試行します。
 
 #### 6. プライベート・セカンドブレイン（`knowledge`）
-`ENABLE_KNOWLEDGE=true`、`INBOX_GUILD_ID`、`INBOX_CHANNEL_ID` を設定します。
+`ENABLE_KNOWLEDGE=true` を設定します。`.env` で `INBOX_GUILD_ID` と `INBOX_CHANNEL_ID` を事前指定（両方指定または両方省略）するか、Discord のプライベートチャンネルで直接 `/inbox bind` を実行します。
 
-| コマンド | 概要 |
-| --- | --- |
-| `/recall` | プライベート受信箱チャンネルのノートを検索（`query` 1〜120 文字）し、最大 5 件のジャンプ URL をプライベート表示。 |
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/inbox bind` | **サーバー管理** または `OWNER_DISCORD_ID` | 現在のプライベートテキストチャンネルをサーバーの `#inbox` にバインド（`@everyone` 閲覧禁止かつ実行者に閲覧・履歴閲覧権限が必要）。 |
+| `/inbox unbind` | **サーバー管理** または `OWNER_DISCORD_ID` | サーバーの `#inbox` バインドを解除。 |
+| `/inbox status` | **サーバー管理** または `OWNER_DISCORD_ID` | プライベート UI v2 パネルを開き、状態確認とバインド／解除を操作。 |
+| `/recall` | プライベート `#inbox` メンバー（閲覧＋履歴） | ノートを検索（`query` 1〜120 文字）し、最大 5 件のライブ検証済み結果をプライベートページネーション UI v2 カードで表示。 |
 
-- `@everyone` の閲覧が禁止されたプライベートテキストチャンネルを指定してください。オンライン中の新規投稿・編集・削除を自動同期します。
-- そのチャンネルで「チャンネルを見る」「メッセージ履歴を読む」権限を持つメンバーのみ `/recall` を実行でき、結果表示前に Discord 側の実メッセージと内容を照合します。
+- **UI v2 検索カード**：ノート本文・元チャンネル・相対時刻・検索モード（`lexical`／`semantic`）・`◀`/`▶` ページ切替・`🔗` **元メッセージへ移動**・`🧠` **質問する**（`ENABLE_AI=true` 時、ノート本文を共有チャンネルへ一切出さずに既定 AI モデルへプライベート質問可能）を備えます。
 - **オフラインハイブリッド検索**：SQLite FTS5 とローカル単語・文字 3-gram 疎ベクトルのコサイン類似度で順位付け（外部 API 不要）。
-- **任意のローカル ONNX セマンティック検索**：`pip install ".[embedding]"`（Docker の場合は `--build-arg INSTALL_EMBEDDING=true`）を導入し、`KNOWLEDGE_EMBEDDING_DIR` に `model.onnx` と `tokenizer.json` を配置した信頼できる絶対パスを指定します（CPU 推論、最大 256 トークン、自動ダウンロードなし）。推論失敗時は自動的にオフライン検索へフォールバックします。
+- **任意のローカル ONNX セマンティック検索**：`pip install ".[embedding]"`（Docker の場合は `--build-arg INSTALL_EMBEDDING=true`）を導入し、`KNOWLEDGE_EMBEDDING_DIR` に `model.onnx` と `tokenizer.json` を配置した信頼できる絶対パスを指定します（CPU 推論、最大 256 トークン、自動ダウンロードなし）。推論失敗時は自動的にオフライン語彙検索へフォールバックしフッターに通知します。
 
 #### 7. オプション Orca 開発ブリッジ（`dev_bridge`）
-`DEV_BRIDGE_ENABLED=true`、`OWNER_DISCORD_ID`、`DEV_WORKSPACE`（シンボリックリンク・ジャンクション不可の絶対パス）を設定します。Orca CLI が `PATH` にない場合は `ORCA_CLI_COMMAND` に絶対パスを指定します（Windows は `orca.exe`、Linux/macOS は `orca-ide`）。
+`DEV_BRIDGE_ENABLED=true`（文字通り `true` のみ有効）、`OWNER_DISCORD_ID`、`DEV_WORKSPACE`（シンボリックリンク・ジャンクション不可の絶対パス）を設定します。Orca CLI が `PATH` にない場合は `ORCA_CLI_COMMAND` に絶対パスを指定します（Windows は `orca.exe`、Linux/macOS は `orca-ide`）。
 
-| コマンド | 概要 |
-| --- | --- |
-| `/dev` | オーナー DM 限定・引数なし。ローカルで読み取り専用 `worktree show`（タイムアウト 5 秒）を実行し、状態・アーカイブ有無・子ワークツリー数のみ返却。 |
+| コマンド | 必要権限 | 概要 |
+| --- | --- | --- |
+| `/orca bind` | `OWNER_DISCORD_ID` のみ | 厳格なプライベートテキストチャンネルをバインド（`@everyone` の明示的な閲覧拒否があり、他のロールやオーナー／ボット以外のメンバーに閲覧許可がないこと）。 |
+| `/orca unbind` | `OWNER_DISCORD_ID` のみ | サーバーの Orca チャンネルバインドを解除。 |
+| `/orca status` | `OWNER_DISCORD_ID` のみ | プライベート UI v2 パネルを開き、状態確認とバインド／解除を操作。 |
+| `/dev` | `OWNER_DISCORD_ID`（DM またはバインド済みプライベートチャンネル） | 引数なし。ローカルで読み取り専用 `worktree show`（タイムアウト 5 秒）を実行し、状態・アーカイブ有無・子ワークツリー数のみ返却。 |
 
 SQLite の `audit` テーブルには時刻・操作名・結果コードのみ記録されます。標準 Docker イメージには Orca CLI は含まれません。
 
@@ -191,27 +207,27 @@ python -m echobrain
 
 ## 主な環境変数と安全な既定値
 
-全項目のテンプレートは [`.env.example`](../.env.example) を参照してください。環境変数は `.env` より優先されます。`.env`、`data/`、認証情報は決してリポジトリへコミットしないでください。
+全項目のテンプレートは [`.env.example`](../.env.example) を参照してください。環境変数は `.env` より優先されます。`.env`、`data/`、実認証情報、プライベートなサーバー／ユーザー ID は決してリポジトリへコミットしないでください。
 
 | 変数名 | 既定値 | 説明 |
 | --- | --- | --- |
 | `DISCORD_TOKEN` | *（必須）* | Discord ボットトークン。 |
 | `DEFAULT_LOCALE` | `zh-TW` | 既定ロケール（`zh-TW`、`en-US`、`ja`）。 |
-| `DATA_DIR` | `data` | `echobrain.sqlite3` の保存先（初回起動時に v3 へ自動マイグレーション）。 |
+| `DATA_DIR` | `data` | `echobrain.sqlite3` の保存先（初回起動時にスキーマ v4 へ自動マイグレーション）。 |
 | `MEDIA_DIR` | `media` | サーバー別ローカル音声のルートディレクトリ（`MEDIA_DIR/<GUILD_ID>/`）。 |
-| `OWNER_DISCORD_ID` | *（空）* | ボットオーナーの Discord 数値 ID（`dotmail`、`dev_bridge`、DM `/workspace` で必須）。 |
-| `ENABLE_AI` | `false` | AI ワークスペースおよび ✨ AI ムード選曲を有効化。 |
+| `OWNER_DISCORD_ID` | *（空）* | ボットオーナーの Discord 数値 ID（`dotmail`、`dev_bridge`、`/orca`、DM `/workspace` で必須）。 |
+| `ENABLE_AI` | `false` | `/ai` バインド、`/workspace`、✨ AI ムード選曲、`/recall` 🧠 質問を有効化。 |
 | `AI_MODEL` | `Ollama` | 既定の AI エイリアス（`OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`）。 |
 | `ENABLE_IMAGE` | `false` | `/image generate`・`/image edit` を有効化（`GEMINI_API_KEY`、`IMAGE_MODEL` 必須）。 |
 | `DOTMAIL_ENABLED` | `false` | オーナー DM SMTP/IMAP メールブリッジを有効化（`GPT_EMAIL`、`GPT_APP_PASSWORD`、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`、`SMTP_HOST`、`IMAP_HOST`）。 |
-| `ENABLE_KNOWLEDGE` | `false` | プライベート `#inbox` インデックスと `/recall` を有効化（`INBOX_GUILD_ID`、`INBOX_CHANNEL_ID` 必須、`KNOWLEDGE_EMBEDDING_DIR` 任意）。 |
-| `DEV_BRIDGE_ENABLED` | `false` | オーナー DM の読み取り専用 `/dev` を有効化（`DEV_WORKSPACE` 必須、`ORCA_CLI_COMMAND` 任意）。 |
+| `ENABLE_KNOWLEDGE` | `false` | `/inbox` バインドと `/recall` を有効化（`INBOX_GUILD_ID`＋`INBOX_CHANNEL_ID` は任意の組、`KNOWLEDGE_EMBEDDING_DIR` 任意）。 |
+| `DEV_BRIDGE_ENABLED` | `false` | `/orca` と `/dev` を有効化するには `true` を指定（`OWNER_DISCORD_ID`、`DEV_WORKSPACE` 必須、`ORCA_CLI_COMMAND` 任意）。 |
 
 ---
 
 ## オフラインテストとパッケージング
 
-テストは合成音声とモック化された Discord / CDN 応答を使用し、`pytest-socket` でループバックおよびローカルソケット以外の通信を遮断して実行されます。
+テストスイートは **167 件のオフラインテスト**で構成され、コア音楽・SQLite v1〜v4 マイグレーション・Milestone 2 連携・永続チャンネルバインド・UI v2 パネルを検証します。合成音声とモック化された Discord / CDN 応答を使用し、`pytest-socket` でループバックおよびローカルソケット以外の通信を遮断して実行されます。
 
 ```sh
 python -m pytest -q
@@ -227,11 +243,11 @@ python -m pip wheel --no-deps . -w dist
 - **CPU アーキテクチャ互換性**：Linux / NAS ホストのアーキテクチャで `denoland/deno:bin-2.6.0` イメージと `dave-py` wheel（`nextcord[voice]==3.2.0` は DAVE 必須）が利用可能か事前確認してください。
 - **コンテナ UID/GID 権限**：コンテナは UID/GID `10001:10001` で動作します。`./data` への書き込み権限と `./media` への読み取り権限を付与してください。
 - **SQLite のファイルロックとバックアップ**：`./data` はファイルロック対応のローカルディスクに配置してください（NFS/SMB 上の SQLite は非推奨）。`data/echobrain.sqlite3` のバックアップ前は必ずコンテナを停止してください。
-- **平文データの保護**：SQLite にはワークスペース会話、履歴、メール通知、プライベートノート、ベクトル、監査ログが平文で保存されます。`data/` とバックアップへのアクセス権限を厳格に制限してください。
+- **平文データの保護**：SQLite にはバインド設定、ワークスペース会話、履歴、メール通知、プライベートノート、ベクトル、監査ログが平文で保存されます。`data/` とバックアップへのアクセス権限を厳格に制限してください。
 - **単一インスタンス運用**：同一データベース・メールボックスに対して複数インスタンスを同時起動しないでください（特に `dotmail` 有効時）。
 - **Docker 内の Ollama**：コンテナ内の `127.0.0.1` はコンテナ自身を指します。ホストや Docker ネットワーク側のアドレスを `OLLAMA_URL` に指定してください。
 - **tmpfs 容量とアウトバウンド通信**：`compose.yaml` は 256 MiB の `/tmp` tmpfs を使用します。複数サーバー同時再生時は容量を拡張してください。インバウンドポートは不要ですが、Discord HTTPS・Gateway・音声 UDP および利用するプラットフォーム／AI／メールサーバーへのアウトバウンド通信を許可する必要があります。
-- **旧バージョンからのアップグレード**：事前に停止・バックアップを行い、Python の SQLite が FTS5 に対応しているか確認してください。アップグレード後にオーナー DM で `/workspace` を再実行すると DM AI が再開されます。
+- **スキーマ v4 へのアップグレード**：事前に停止・バックアップを行い、Python の SQLite が FTS5 に対応しているか確認してください。初回起動時に自動で `user_version = 4` へマイグレーションされます（既存の言語・プレイリスト・ワークスペース・環境変数の受信箱設定は保持されます）。v0.1 からの移行時はオーナー DM で `/workspace` を再実行してください。
 - **外部プラットフォーム制限**：YouTube / Bilibili のログイン要求、年齢・地域制限、DRM、仕様変更により再生できない場合があります。動作確認にはローカル音声または `--demo` を利用してください。
 
 ---
