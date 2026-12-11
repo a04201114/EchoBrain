@@ -10,7 +10,7 @@
 - **Discord 指令內持久化綁定（SQLite v4）**：直接透過 `/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）在 Discord 內管理頻道綁定，跨模組衝突自動防護並提供私人設定面板（`dotmail` 維持僅限擁有者私訊的 `/dotbind`）。
 - **私人互動 UI v2**：為 `/lang`、各模組綁定狀態面板與 `/recall` 分頁卡片（支援 `🧠` 私密 AI 討論）提供操作人綁定的私人互動介面，並全面升級音樂、AI 與郵件卡片操作按鈕。
 - **原生 Discord 音樂面板**：支援 YouTube、Bilibili 與伺服器隔離的本機音訊，透過 Nextcord 3.2.0 的 DAVE 語音路徑播放。
-- **多 AI 工作區與綁定頻道**：透過 LiteLLM 整合 `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`，支援個人討論串／私訊 `/workspace` 或共享 `/ai bind` 頻道。
+- **多 AI 工作區與綁定頻道**：透過 LiteLLM 整合 `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`，支援討論串／擁有者私訊 `/workspace` 或共享 `/ai bind` 頻道。
 - **Google Nano Banana 圖片生成**：以 `google-genai` 實作 `/image generate` 與 `/image edit`，支援五種比例與 10 分鐘互動重繪控制。
 - **擁有者私訊郵件橋接（`dotmail`）**：採明確同意機制的 SMTP/IMAP 雙向橋接，支援 `/dot`、`dot:<內容>`、`/dotbind` 與 IMAP 提醒卡片。
 - **私有第二大腦（`knowledge`）**：自動索引私有 `#inbox` 頻道，以 SQLite FTS5 + 本機稀疏向量（及選配本機 ONNX 語意向量）提供分頁 `/recall` 檢索。
@@ -75,8 +75,9 @@
 | `/ai bind [model] [persona] [auto_chat]` | **管理伺服器**或 `OWNER_DISCORD_ID`（須具頻道讀寫權限） | 將目前文字頻道或討論串綁定為共享 AI 頻道。`persona` 上限 1000 字；`auto_chat` 預設 `false`。 |
 | `/ai unbind` | **管理伺服器**或 `OWNER_DISCORD_ID` | 解除目前頻道／討論串的共享 AI 綁定。 |
 | `/ai status` | **管理伺服器**或 `OWNER_DISCORD_ID` | 開啟私人 UI v2 面板，管理綁定、切換模型、編輯人設（`🎭`）或切換 `🤖` 自動回覆。 |
-| `/workspace` | 討論串建立者／**管理討論串**，或 `OWNER_DISCORD_ID` 私訊 | 在討論串或擁有者私訊開啟個人工作區並置頂控制卡（`🎭` 人設、`📤` 匯出 `conversation.md`、`🧹` 清除上下文、`📦` 封存）。 |
+| `/workspace` | 討論串建立者／**管理討論串**，或 `OWNER_DISCORD_ID` 私訊 | 在討論串或擁有者私訊開啟 AI 工作區並置頂控制卡（`🎭` 人設、`📤` 匯出 `conversation.md`、`🧹` 清除上下文、`📦` 封存）。 |
 
+- **討論串可見範圍提醒（`/workspace`）**：`/workspace` 支援一般（公開或私有）討論串與擁有者私訊。在伺服器討論串內，所有具備該串讀取與發言權限的成員送出的訊息皆可能送往模型，且回覆留在原串；若僅希望本人可見，請在私有討論串或私訊中使用。
 - **⚠️ `auto_chat` 公開回覆提醒**：當綁定頻道或討論串開啟 `auto_chat=true` 時，**該頻道內任何具備讀取與發言權限的成員送出一般訊息或回覆，都會觸發 AI 公開回覆**，並連同人設與最近 20 輪共享上下文傳送至所選模型。請務必事先告知成員。共享頻道回覆上的操作按鈕（`🔄` 重答、`◀`/`▶` 版本切換、`📋` 下載 Markdown、換模型）僅限**管理伺服器**或 `OWNER_DISCORD_ID` 使用。
 - **工作區與共享頻道隔離**：同一討論串不可同時啟用個人 `/workspace` 與 `/ai bind`，且兩者對話紀錄彼此獨立保存（`turn.shared`）。供應商未回傳用量時，估計 token 數標示為 `~`。
 
@@ -100,9 +101,9 @@
 | `/dot` 或 `dot:<內容>` | `OWNER_DISCORD_ID`（限私訊） | 單次寄信（1–4000 字）。`dot:` 為保留前綴，即使停用郵件也不會轉送 AI。 |
 | `/dotbind` | `OWNER_DISCORD_ID`（限私訊） | 檢視綁定狀態卡片，並於 90 秒內按下 `📌`／`🔓` 確認啟用或解除私訊自動轉寄。 |
 
-- 綁定啟用後，私訊 AI 會暫停，一般文字與回覆將自動寄至指定信箱（忽略附件、空白、機器人、Webhook、系統事件與 `/`、`／`、`!`、`.`、`?` 開頭的指令）。綁定保存在 SQLite，若更改擁有者或信箱設定並重啟則須重新確認。
+- 綁定啟用後，私訊 AI 會暫停，一般文字與回覆將自動寄至指定信箱（忽略附件、空白、機器人、Webhook、系統事件與 `/`、`／`、`!`、`.`、`?` 開頭的指令）。綁定保存在 SQLite；停用 `dotmail` 或更改 `OWNER_DISCORD_ID`、`GPT_EMAIL`、`DOT_TARGET_EMAIL`、`SMTP_HOST`、`IMAP_HOST`、`DOT_SUBJECT` 並重啟後須重新確認（**單獨更換 `GPT_APP_PASSWORD` 密碼不會使既有 `/dotbind` 綁定失效**）。
 - SMTP 寄送結果不明時不會自動重寄，請先檢查寄件備份。
-- 每 60 秒唯讀輪詢 `INBOX`（每批最多 20 封、< 1 MiB），僅轉送寄件者符合 `DOT_TARGET_EMAIL` 且主旨以 `DOT_SUBJECT`（可含 `Re:`）開頭的郵件。提醒卡片顯示相對時間與 `✉️` **快速回覆**（固定寄往設定地址，忽略 `Reply-To`）、`✅` **標記完成**、`⏰` **延後 15 分鐘**，私訊投遞失敗最多重試 3 次。
+- 每 60 秒唯讀輪詢 `INBOX`（每批最多 20 封、< 1 MiB），僅轉送寄件者符合 `DOT_TARGET_EMAIL` 且主旨以 `DOT_SUBJECT`（可含 `Re:`）開頭的郵件。提醒卡片顯示相對時間與 `✉️` **快速回覆**（固定寄往設定地址，忽略 `Reply-To`）、`✅` **標記完成**、`⏰` **延後 15 分鐘**，私訊投遞含首次發送在內總共最多嘗試 3 次。
 
 #### 6. 第二大腦私有收件匣（`knowledge`）
 設定 `ENABLE_KNOWLEDGE=true`。可選擇於 `.env` 預填 `INBOX_GUILD_ID` 與 `INBOX_CHANNEL_ID`（須成對填寫或皆留空），或直接於 Discord 私有頻道執行 `/inbox bind`。
@@ -217,7 +218,7 @@ python -m echobrain
 | `MEDIA_DIR` | `media` | 各伺服器本機音檔根目錄（`MEDIA_DIR/<GUILD_ID>/`）。 |
 | `OWNER_DISCORD_ID` | *（空）* | 機器人擁有者的 Discord 數字 ID（`dotmail`、`dev_bridge`、`/orca`、私訊 `/workspace` 必填）。 |
 | `ENABLE_AI` | `false` | 啟用 `/ai` 頻道綁定、`/workspace`、✨ AI 氛圍選歌與 `/recall` 🧠 討論。 |
-| `AI_MODEL` | `Ollama` | 預設 AI 別名（`OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`）。 |
+| `AI_MODEL` | *（空；`.env.example` 範本值為 `Ollama`）* | `ENABLE_AI=true` 時必填（應用程式與 Compose 預設皆為空，未指定有效模型會拒絕啟動）。可選 `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`。 |
 | `ENABLE_IMAGE` | `false` | 啟用 `/image generate` 與 `/image edit`（需 `GEMINI_API_KEY`、`IMAGE_MODEL`）。 |
 | `DOTMAIL_ENABLED` | `false` | 啟用擁有者私訊 SMTP/IMAP 郵件橋接（`GPT_EMAIL`、`GPT_APP_PASSWORD`、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`、`SMTP_HOST`、`IMAP_HOST`）。 |
 | `ENABLE_KNOWLEDGE` | `false` | 啟用 `/inbox` 綁定與 `/recall`（`INBOX_GUILD_ID` 與 `INBOX_CHANNEL_ID` 改為選填成對；選填 `KNOWLEDGE_EMBEDDING_DIR`）。 |

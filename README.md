@@ -10,7 +10,7 @@
 - **In-Discord Persistent Bindings (SQLite v4)**: Configure channel bindings directly via `/music`, `/ai`, `/inbox`, and `/orca` (`bind | unbind | status`) with conflict prevention across modules and interactive private settings panels (`dotmail` remains strictly owner DM-only via `/dotbind`).
 - **Private Interactive UI v2**: Ephemeral, user-bound panels for `/lang`, binding status controls, and paginated `/recall` cards with optional private AI discussion (`🧠`), plus updated emoji controls across music, AI, and mail cards.
 - **Native Discord Music Panel**: Interactive persistent embed controls for YouTube, Bilibili, and guild-isolated local audio over Nextcord 3.2.0's DAVE voice path.
-- **Multi-AI Workspaces & Bound Channels**: LiteLLM support for `OpenAI`, `Gemini`, `Claude`, `DeepSeek`, and `Ollama` in private thread/DM `/workspace` sessions or shared `/ai bind` channels.
+- **Multi-AI Workspaces & Bound Channels**: LiteLLM support for `OpenAI`, `Gemini`, `Claude`, `DeepSeek`, and `Ollama` in thread or owner DM `/workspace` sessions and shared `/ai bind` channels.
 - **Google Nano Banana Imaging**: `/image generate` and `/image edit` via `google-genai` with aspect-ratio selection and 10-minute interactive iteration controls.
 - **Owner DM Mail Bridge (`dotmail`)**: Explicit-consent SMTP/IMAP bridge in the owner's 1-on-1 DM with `/dot`, `dot:<text>`, `/dotbind`, and IMAP alert cards.
 - **Private Second Brain (`knowledge`)**: Private `#inbox` auto-indexing with paginated `/recall` powered by SQLite FTS5 + local sparse vectors, plus optional offline ONNX semantic embeddings.
@@ -75,8 +75,9 @@ Set `ENABLE_AI=true` and `AI_MODEL` to one of the aliases below. Cloud models ap
 | `/ai bind [model] [persona] [auto_chat]` | **Manage Server** or `OWNER_DISCORD_ID` (with channel read/send) | Bind a text channel or thread as a shared AI channel. `persona` up to 1000 chars; `auto_chat` defaults to `false`. |
 | `/ai unbind` | **Manage Server** or `OWNER_DISCORD_ID` | Unbind the current channel/thread from shared AI mode. |
 | `/ai status` | **Manage Server** or `OWNER_DISCORD_ID` | Open the private UI v2 panel to bind/unbind, switch model, edit persona (`🎭`), or toggle `🤖` Auto-Reply. |
-| `/workspace` | Thread creator / **Manage Threads**, or `OWNER_DISCORD_ID` in DM | Start or resume a personal/thread AI workspace with a pinned control card (`🎭` Persona, `📤` Export `conversation.md`, `🧹` Clear context, `📦` Archive). |
+| `/workspace` | Thread creator / **Manage Threads**, or `OWNER_DISCORD_ID` in DM | Start or resume a thread or owner-DM AI workspace with a pinned control card (`🎭` Persona, `📤` Export `conversation.md`, `🧹` Clear context, `📦` Archive). |
 
+- **Thread Visibility Notice (`/workspace`)**: `/workspace` works in normal (public or private) Discord threads as well as the owner's DM. Inside a guild thread, messages from any member with read/send permissions in that thread are sent to the model and replies stay in that thread—use a private thread or DM if you need responses visible only to yourself.
 - **⚠️ `auto_chat` Public Reply Notice**: When `auto_chat=true` on a channel or thread bound via `/ai bind`, **any member who can read and send messages there will trigger public AI replies** using the bound model, persona, and up to 20 recent shared turns. Inform channel participants beforehand. Reply controls (`🔄` Retry, `◀`/`▶` versions, `📋` Copy Markdown, switch model) on shared channel replies are restricted to **Manage Server** or `OWNER_DISCORD_ID`.
 - **Workspace vs. Shared Channel Isolation**: A thread cannot run both an active personal `/workspace` and `/ai bind` at the same time, and shared vs. personal turn histories are stored separately (`turn.shared`). Estimated token counts are marked with `~` when a provider omits usage.
 
@@ -100,9 +101,9 @@ Set `DOTMAIL_ENABLED=true`, `OWNER_DISCORD_ID`, `GPT_EMAIL`, `GPT_APP_PASSWORD` 
 | `/dot` or `dot:<text>` | `OWNER_DISCORD_ID` (DM only) | Send a one-off email (1–4000 chars). The `dot:` prefix is reserved and never forwarded to AI even when mail is disabled. |
 | `/dotbind` | `OWNER_DISCORD_ID` (DM only) | View status card and confirm within 90 seconds (`📌` / `🔓`) to bind or unbind DM auto-forwarding. |
 
-- When bound, DM AI is paused and plain text/reply messages are forwarded automatically (ignoring attachments, blanks, bots, webhooks, system events, and command prefixes `/`, `／`, `!`, `.`, `?`). Binding persists in SQLite and resets if mail settings or owner change.
+- When bound, DM AI is paused and plain text/reply messages are forwarded automatically (ignoring attachments, blanks, bots, webhooks, system events, and command prefixes `/`, `／`, `!`, `.`, `?`). Binding persists in SQLite; it resets and requires re-confirmation if `dotmail` is disabled or `OWNER_DISCORD_ID`, `GPT_EMAIL`, `DOT_TARGET_EMAIL`, `SMTP_HOST`, `IMAP_HOST`, or `DOT_SUBJECT` changes (rotating `GPT_APP_PASSWORD` alone does **not** invalidate an existing binding).
 - Outbound SMTP is never auto-retried on ambiguous errors—check your Sent folder before resending.
-- Inbound IMAP polls `INBOX` read-only every 60 seconds (up to 20 matching messages < 1 MiB per batch) for emails from `DOT_TARGET_EMAIL` whose subject starts with `DOT_SUBJECT` (optional `Re:`). Alert cards show relative timestamps and `✉️` **Quick Reply** (always sends to `DOT_TARGET_EMAIL`, ignoring `Reply-To`), `✅` **Mark Done**, and `⏰` **Snooze 15m** buttons, with up to 3 DM delivery retries.
+- Inbound IMAP polls `INBOX` read-only every 60 seconds (up to 20 matching messages < 1 MiB per batch) for emails from `DOT_TARGET_EMAIL` whose subject starts with `DOT_SUBJECT` (optional `Re:`). Alert cards show relative timestamps and `✉️` **Quick Reply** (always sends to `DOT_TARGET_EMAIL`, ignoring `Reply-To`), `✅` **Mark Done**, and `⏰` **Snooze 15m** buttons, with up to 3 total DM delivery attempts (including the initial send).
 
 #### 6. Private Second Brain (`knowledge`)
 Set `ENABLE_KNOWLEDGE=true`. You may optionally pre-seed `INBOX_GUILD_ID` and `INBOX_CHANNEL_ID` (provide both or neither), or bind a private channel directly in Discord via `/inbox bind`.
@@ -217,7 +218,7 @@ See [`.env.example`](.env.example) for the complete template. Environment variab
 | `MEDIA_DIR` | `media` | Root directory for per-guild local audio (`MEDIA_DIR/<GUILD_ID>/`). |
 | `OWNER_DISCORD_ID` | *(empty)* | Numeric Discord user ID of the bot owner (required for `dotmail`, `dev_bridge`, `/orca`, and DM `/workspace`). |
 | `ENABLE_AI` | `false` | Enables `/ai` channel bindings, `/workspace`, ✨ AI Mood, and `/recall` 🧠 Discuss. |
-| `AI_MODEL` | `Ollama` | Default AI provider alias (`OpenAI`, `Gemini`, `Claude`, `DeepSeek`, `Ollama`). |
+| `AI_MODEL` | *(empty; `.env.example` sets `Ollama`)* | Required when `ENABLE_AI=true` (app & Compose default to empty and refuse startup if unset). Choose `OpenAI`, `Gemini`, `Claude`, `DeepSeek`, or `Ollama`. |
 | `ENABLE_IMAGE` | `false` | Enables `/image generate` and `/image edit` (requires `GEMINI_API_KEY` and `IMAGE_MODEL`). |
 | `DOTMAIL_ENABLED` | `false` | Enables owner DM SMTP/IMAP mail bridge (`GPT_EMAIL`, `GPT_APP_PASSWORD`, `DOT_TARGET_EMAIL`, `DOT_SUBJECT`, `SMTP_HOST`, `IMAP_HOST`). |
 | `ENABLE_KNOWLEDGE` | `false` | Enables `/inbox` bindings and `/recall` (`INBOX_GUILD_ID` + `INBOX_CHANNEL_ID` optional pair; optional `KNOWLEDGE_EMBEDDING_DIR`). |

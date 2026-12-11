@@ -10,7 +10,7 @@
 - **Discord 内での永続チャンネルバインド（SQLite v4）**：`/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）でチャンネルバインドを直接管理。モジュール間の競合を自動防止し、プライベート設定パネルを提供します（`dotmail` はオーナー DM 専用の `/dotbind` のままです）。
 - **プライベート対話型 UI v2**：`/lang`、各種バインド状態パネル、ページネーション対応 `/recall` カード（任意で `🧠` プライベート AI 質問に対応）をユーザー固有のプライベートパネルとして提供し、音楽・AI・メールカードの操作も刷新しています。
 - **ネイティブ Discord 音楽パネル**：YouTube、Bilibili、サーバーごとに隔離されたローカル音声を Nextcord 3.2.0 の DAVE 音声経路で再生。
-- **マルチ AI ワークスペース＆バインドチャンネル**：LiteLLM 経由で `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` に対応。個人スレッド／DM の `/workspace` と共有 `/ai bind` チャンネルの両方をサポート。
+- **マルチ AI ワークスペース＆バインドチャンネル**：LiteLLM 経由で `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` に対応。スレッド／オーナー DM の `/workspace` と共有 `/ai bind` チャンネルの両方をサポート。
 - **Google Nano Banana 画像生成**：`google-genai` を用いた `/image generate`・`/image edit` を提供。アスペクト比指定と 10 分間の対話的な再生成・編集に対応。
 - **オーナー DM メールブリッジ（`dotmail`）**：明示的同意に基づく SMTP/IMAP 双方向ブリッジ。`/dot`、`dot:<本文>`、`/dotbind`、IMAP アラートカードを搭載。
 - **プライベート・セカンドブレイン（`knowledge`）**：プライベート `#inbox` を自動インデックス化し、SQLite FTS5 + ローカル疎ベクトル（任意でローカル ONNX 埋め込み）によるページネーション付き `/recall` 検索を実現。
@@ -75,8 +75,9 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `/ai bind [model] [persona] [auto_chat]` | **サーバー管理** または `OWNER_DISCORD_ID`（閲覧・送信権限要） | 現在のテキストチャンネルまたはスレッドを共有 AI チャンネルにバインド。`persona` 最大 1000 文字、`auto_chat` は既定 `false`。 |
 | `/ai unbind` | **サーバー管理** または `OWNER_DISCORD_ID` | 現在のチャンネル／スレッドの共有 AI バインドを解除。 |
 | `/ai status` | **サーバー管理** または `OWNER_DISCORD_ID` | プライベート UI v2 パネルを開き、バインド管理・モデル切替・ペルソナ編集（`🎭`）・`🤖` 自動応答の切替を操作。 |
-| `/workspace` | スレッド作成者／**スレッドの管理**、または DM の `OWNER_DISCORD_ID` | 個人／スレッド AI ワークスペースを開始・再開し、ピン留めカード（`🎭` ペルソナ、`📤` `conversation.md` 出力、`🧹` コンテキスト消去、`📦` アーカイブ）を表示。 |
+| `/workspace` | スレッド作成者／**スレッドの管理**、または DM の `OWNER_DISCORD_ID` | スレッドまたはオーナー DM で AI ワークスペースを開始・再開し、ピン留めカード（`🎭` ペルソナ、`📤` `conversation.md` 出力、`🧹` コンテキスト消去、`📦` アーカイブ）を表示。 |
 
+- **スレッド公開範囲に関する注意（`/workspace`）**：`/workspace` は通常の（公開／プライベート）スレッドおよびオーナー DM で利用できます。サーバースレッド内では閲覧・投稿権限を持つメンバーのメッセージもモデルへ送信され、返信はそのスレッドに残ります。本人のみ閲覧したい場合はプライベートスレッドまたは DM で使用してください。
 - **⚠️ `auto_chat` 公開返信に関する注意**：`/ai bind` でバインドしたチャンネルまたはスレッドで `auto_chat=true` を有効にすると、**閲覧・投稿権限を持つすべてのメンバーの通常メッセージ・返信に対して AI が公開返信を行います**（ペルソナと直近 20 ターンの共有履歴を送信）。参加者へ必ず事前周知してください。共有チャンネル応答の操作ボタン（`🔄` 再試行、`◀`/`▶` バージョン切替、`📋` Markdown コピー、モデル切替）は**サーバー管理**または `OWNER_DISCORD_ID` に限定されます。
 - **ワークスペースと共有チャンネルの分離**：同一スレッドで個人 `/workspace` と `/ai bind` を併用することはできず、履歴も分離保存されます（`turn.shared`）。トークン数がプロバイダから返らない場合、推定値に `~` が付きます。
 
@@ -100,9 +101,9 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `/dot` または `dot:<本文>` | `OWNER_DISCORD_ID`（DM 限定） | 単発メール送信（1〜4000 文字）。`dot:` プレフィックスは予約されており、メール無効時でも AI へ転送されません。 |
 | `/dotbind` | `OWNER_DISCORD_ID`（DM 限定） | 状態カードを確認し、90 秒以内の `📌`／`🔓` ボタン操作で DM 自動転送を有効化／解除。 |
 
-- バインド中は DM AI が一時停止し、通常のテキストと返信が指定アドレスへ自動送信されます（添付ファイル、空メッセージ、ボット、Webhook、システムイベント、`/`・`／`・`!`・`.`・`?` 始まりのコマンド文は除外）。バインド状態は SQLite に保存され、オーナーやメール設定変更後の再起動時は再確認が必要です。
+- バインド中は DM AI が一時停止し、通常のテキストと返信が指定アドレスへ自動送信されます（添付ファイル、空メッセージ、ボット、Webhook、システムイベント、`/`・`／`・`!`・`.`・`?` 始まりのコマンド文は除外）。バインド状態は SQLite に保存され、`dotmail` 無効化や `OWNER_DISCORD_ID`・`GPT_EMAIL`・`DOT_TARGET_EMAIL`・`SMTP_HOST`・`IMAP_HOST`・`DOT_SUBJECT` 変更後の再起動時は再確認が必要です（**`GPT_APP_PASSWORD` のみ変更しても既存の `/dotbind` バインドは無効化されません**）。
 - SMTP 送信結果が不明な場合、自動再送は行いません。再送前に送信済みトレイを確認してください。
-- 60 秒ごとに `INBOX` を読み取り専用ポーリングし（1 バッチ最大 20 通、1 MiB 未満）、`DOT_TARGET_EMAIL` かつ件名が `DOT_SUBJECT`（`Re:` 可）で始まるメールを DM カードとして通知します。カードには相対時刻と `✉️` **クイック返信**（`Reply-To` を無視し設定アドレス固定送信）、`✅` **完了**、`⏰` **15 分後にスヌーズ**があり、DM 配送失敗時は最大 3 回再試行します。
+- 60 秒ごとに `INBOX` を読み取り専用ポーリングし（1 バッチ最大 20 通、1 MiB 未満）、`DOT_TARGET_EMAIL` かつ件名が `DOT_SUBJECT`（`Re:` 可）で始まるメールを DM カードとして通知します。カードには相対時刻と `✉️` **クイック返信**（`Reply-To` を無視し設定アドレス固定送信）、`✅` **完了**、`⏰` **15 分後にスヌーズ**があり、DM 配送は初回送信を含め合計最大 3 回試行します。
 
 #### 6. プライベート・セカンドブレイン（`knowledge`）
 `ENABLE_KNOWLEDGE=true` を設定します。`.env` で `INBOX_GUILD_ID` と `INBOX_CHANNEL_ID` を事前指定（両方指定または両方省略）するか、Discord のプライベートチャンネルで直接 `/inbox bind` を実行します。
@@ -217,7 +218,7 @@ python -m echobrain
 | `MEDIA_DIR` | `media` | サーバー別ローカル音声のルートディレクトリ（`MEDIA_DIR/<GUILD_ID>/`）。 |
 | `OWNER_DISCORD_ID` | *（空）* | ボットオーナーの Discord 数値 ID（`dotmail`、`dev_bridge`、`/orca`、DM `/workspace` で必須）。 |
 | `ENABLE_AI` | `false` | `/ai` バインド、`/workspace`、✨ AI ムード選曲、`/recall` 🧠 質問を有効化。 |
-| `AI_MODEL` | `Ollama` | 既定の AI エイリアス（`OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`）。 |
+| `AI_MODEL` | *（空；`.env.example` のサンプル値は `Ollama`）* | `ENABLE_AI=true` 時は必須（アプリ本体と Compose の既定は空で、未指定のまま起動すると拒否されます）。`OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` から選択。 |
 | `ENABLE_IMAGE` | `false` | `/image generate`・`/image edit` を有効化（`GEMINI_API_KEY`、`IMAGE_MODEL` 必須）。 |
 | `DOTMAIL_ENABLED` | `false` | オーナー DM SMTP/IMAP メールブリッジを有効化（`GPT_EMAIL`、`GPT_APP_PASSWORD`、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`、`SMTP_HOST`、`IMAP_HOST`）。 |
 | `ENABLE_KNOWLEDGE` | `false` | `/inbox` バインドと `/recall` を有効化（`INBOX_GUILD_ID`＋`INBOX_CHANNEL_ID` は任意の組、`KNOWLEDGE_EMBEDDING_DIR` 任意）。 |
