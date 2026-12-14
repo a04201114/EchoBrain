@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from dotenv import dotenv_values
 
 from echobrain.settings import FUTURE, Settings
 
@@ -23,6 +24,9 @@ def test_compose():
     assert service["volumes"] == ["./data:/data", "./media:/media:ro"]
     assert "ports" not in service and "privileged" not in service
     assert service["environment"]["DISCORD_TOKEN"] == "${DISCORD_TOKEN:-}"
+    # Container paths are set in the Dockerfile and backed by the two volume mounts.
+    template = dotenv_values(root / ".env.example", interpolate=False)
+    assert set(service["environment"]) == set(template) - {"DATA_DIR", "MEDIA_DIR"}
     assert yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"][
         "test"
     ]

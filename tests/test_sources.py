@@ -202,6 +202,14 @@ async def test_youtube_download_guard(monkeypatch, tmp_path):
     assert download.await_count == 1
 
 
+def test_local_device_names():
+    import os
+
+    assert not local._reserved("tone")
+    for name in ("CON", "nul", "Com1", "LPT9"):
+        assert local._reserved(name) == (os.name == "nt")
+
+
 def test_local_file_safety(tmp_path):
     path = tmp_path / "tone.wav"
     path.touch()

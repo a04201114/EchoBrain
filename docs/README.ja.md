@@ -33,7 +33,7 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `/play` | 同一ボイスチャンネル | サーバー用ローカル曲名、または単一の YouTube / Bilibili HTTPS 動画 URL を追加。 |
 | `/search` | 同一ボイスチャンネル | 1〜120 文字で YouTube を検索し、プライベートメニューから選択して追加（最大 10 件）。 |
 | `/panel` | 同一ボイスチャンネル | 現在のテキストチャンネルに共有操作パネルを作成（旧パネルは無効化）。再起動後の再作成にも使用。 |
-| `/playlist` | 同一ボイスチャンネル（`delete` は**サーバー管理**） | `list`（一覧）、`save`（現在曲＋キュー保存）、`load`（順次追加）、`delete`（削除）。`list` 以外は `name` 必須。 |
+| `/playlist` | 同一ボイスチャンネル（`delete` は**サーバー管理**） | `list`（一覧）、`save`（現在曲＋キュー保存）、`load`（順次追加）、`delete`（削除）。`list` 以外は `name` 必須。 `list` と `delete` でボットが新たにボイスチャンネルへ接続することはありません。 |
 | `/leave` | 同一ボイスチャンネル | プライベート警告カードで確認後、キューを消去して切断しリソースを解放。 |
 
 - **パネル 1 列目**：`⏮` 前の曲、`⏯` 一時停止/再開、`⏭` スキップ、`🔁`/`🔂` リピート（オフ / 1 曲 / 全曲）、`⏹` 停止＆キュー消去（確認あり）。
@@ -79,6 +79,7 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 
 - **スレッド公開範囲に関する注意（`/workspace`）**：`/workspace` は通常の（公開／プライベート）スレッドおよびオーナー DM で利用できます。サーバースレッド内では閲覧・投稿権限を持つメンバーのメッセージもモデルへ送信され、返信はそのスレッドに残ります。本人のみ閲覧したい場合はプライベートスレッドまたは DM で使用してください。
 - **⚠️ `auto_chat` 公開返信に関する注意**：`/ai bind` でバインドしたチャンネルまたはスレッドで `auto_chat=true` を有効にすると、**閲覧・投稿権限を持つすべてのメンバーの通常メッセージ・返信に対して AI が公開返信を行います**（ペルソナと直近 20 ターンの共有履歴を送信）。参加者へ必ず事前周知してください。共有チャンネル応答の操作ボタン（`🔄` 再試行、`◀`/`▶` バージョン切替、`📋` Markdown コピー、モデル切替）は**サーバー管理**または `OWNER_DISCORD_ID` に限定されます。
+- 処理待ちの間にチャンネルの設定が変更された場合や、投稿者が必要な権限を失った場合は、そのメッセージを処理しません。
 - **ワークスペースと共有チャンネルの分離**：同一スレッドで個人 `/workspace` と `/ai bind` を併用することはできず、履歴も分離保存されます（`turn.shared`）。トークン数がプロバイダから返らない場合、推定値に `~` が付きます。
 
 #### 4. Google Nano Banana 画像生成・編集（`image`）
@@ -115,7 +116,8 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `/inbox status` | **サーバー管理** または `OWNER_DISCORD_ID` | プライベート UI v2 パネルを開き、状態確認とバインド／解除を操作。 |
 | `/recall` | プライベート `#inbox` メンバー（閲覧＋履歴） | ノートを検索（`query` 1〜120 文字）し、最大 5 件のライブ検証済み結果をプライベートページネーション UI v2 カードで表示。 |
 
-- **UI v2 検索カード**：ノート本文・元チャンネル・相対時刻・検索モード（`lexical`／`semantic`）・`◀`/`▶` ページ切替・`🔗` **元メッセージへ移動**・`🧠` **質問する**（`ENABLE_AI=true` 時、ノート本文を共有チャンネルへ一切出さずに既定 AI モデルへプライベート質問可能）を備えます。
+- **原文の確認**　表示時やページ切り替え時に、該当するノートを Discord の原文と照合します。見逃した編集や削除があれば、古い結果を非表示にし、次回の検索向けに索引を更新します。
+- **非公開の検索カード**　カードには投稿元・相対時刻・検索モード（`lexical` / `semantic`）が表示されます。`◀` / `▶` でページを切り替え、`🔗` で原文を開けます。`ENABLE_AI=true` の場合、`🧠` のフォームを送信すると、選択中のノートと質問が既定の AI モデルに送られます。回答は本人にのみ表示されます。
 - **オフラインハイブリッド検索**：SQLite FTS5 とローカル単語・文字 3-gram 疎ベクトルのコサイン類似度で順位付け（外部 API 不要）。
 - **任意のローカル ONNX セマンティック検索**：`pip install ".[embedding]"`（Docker の場合は `--build-arg INSTALL_EMBEDDING=true`）を導入し、`KNOWLEDGE_EMBEDDING_DIR` に `model.onnx` と `tokenizer.json` を配置した信頼できる絶対パスを指定します（CPU 推論、最大 256 トークン、自動ダウンロードなし）。推論失敗時は自動的にオフライン語彙検索へフォールバックしフッターに通知します。
 
@@ -129,11 +131,13 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 | `/orca status` | `OWNER_DISCORD_ID` のみ | プライベート UI v2 パネルを開き、状態確認とバインド／解除を操作。 |
 | `/dev` | `OWNER_DISCORD_ID`（DM またはバインド済みプライベートチャンネル） | 引数なし。ローカルで読み取り専用 `worktree show`（タイムアウト 5 秒）を実行し、状態・アーカイブ有無・子ワークツリー数のみ返却。 |
 
-SQLite の `audit` テーブルには時刻・操作名・結果コードのみ記録されます。標準 Docker イメージには Orca CLI は含まれません。
+SQLite の `audit` テーブルには時刻・操作名・結果コードのみ記録されます。標準 Docker イメージには Orca CLI は含まれません。カスタムイメージで Compose を使う場合、`ORCA_CLI_COMMAND` と `DEV_WORKSPACE` にはコンテナ内の絶対パスを指定します。
 
 ---
 
 ## クイックスタート（Quick Start）
+
+以下はプロジェクトのルートで実行します。`.env` に `DISCORD_TOKEN` を設定したら、`--check-config` で有効な設定をオフラインで確認できます。データベースは開かず、認証情報の有効性や接続も検証しません。
 
 ### Discord ボットの準備
 1. [Discord Developer Portal](https://discord.com/developers/applications) でアプリとボットを作成します。
@@ -144,21 +148,21 @@ SQLite の `audit` テーブルには時刻・操作名・結果コードのみ�
 ### 方法 A：Docker Compose（NAS・本番運用推奨）
 
 ```sh
-cp .env.example .env
+cp -n .env.example .env
 # .env を編集し DISCORD_TOKEN（および必要な M2 フラグ）を設定
 mkdir -p data media
 
 # 設定検証とビルド
 docker compose config --quiet
 docker compose build
-docker compose run --rm --no-deps echobrain python -m echobrain --help
+docker compose run --rm --no-deps echobrain python -m echobrain --check-config
 
 # バックグラウンド起動
 docker compose up -d
 docker compose ps
 ```
 
-コンテナ内でローカル ONNX 埋め込みを有効にする場合：
+ローカル ONNX 検索を使う場合は、モデルディレクトリを読み取り専用でマウントし（例として `volumes` に `./models:/models:ro` を追加）、`.env` に `KNOWLEDGE_EMBEDDING_DIR=/models` を設定して、起動前に次のコマンドでビルドします。
 
 ```sh
 docker compose build --build-arg INSTALL_EMBEDDING=true
@@ -173,7 +177,8 @@ docker compose build --build-arg INSTALL_EMBEDDING=true
 ```sh
 uv venv --python 3.12
 uv pip install ".[test]"          # 実行のみは "."、ONNX 対応は ".[embedding]"
-cp .env.example .env              # Windows PowerShell: Copy-Item .env.example .env
+cp -n .env.example .env
+. .venv/bin/activate
 ```
 
 #### 標準 `venv` + `pip` を使う場合
@@ -199,10 +204,11 @@ cp -n .env.example .env
 
 ```sh
 python -m echobrain --demo media/GUILD_ID/demo.wav
+python -m echobrain --check-config
 python -m echobrain
 ```
 
-*（インストール済みの `echobrain` コマンドや `uv run echobrain` でも起動できます。）* グローバルスラッシュコマンドの同期後、ボイスチャンネルに参加して `/play source:demo` で動作確認できます。
+PowerShell で仮想環境を有効にしていない場合は、上記の `python` を `.\.venv\Scripts\python.exe` に置き換えてください。コマンドの同期後にボイスチャンネルへ参加し、`/play source:demo` で確認できます。
 
 ---
 
@@ -228,7 +234,9 @@ python -m echobrain
 
 ## オフラインテストとパッケージング
 
-テストスイートは **167 件のオフラインテスト**で構成され、コア音楽・SQLite v1〜v4 マイグレーション・Milestone 2 連携・永続チャンネルバインド・UI v2 パネルを検証します。合成音声とモック化された Discord / CDN 応答を使用し、`pytest-socket` でループバックおよびローカルソケット以外の通信を遮断して実行されます。
+CI では Python 3.12 と 3.13 で設定、音楽再生、SQLite 移行、外部連携、チャンネル設定、操作パネルをテストします。合成音声と Discord・CDN のモック応答を使い、`pytest-socket` で通信をローカルソケットとループバックに制限します。
+
+インストール済みの `echobrain` コマンドや `uv run echobrain` でも起動できます。`uv` でパッケージを作成する場合は、下記の `pip wheel` の代わりに `uv build` を実行します。
 
 ```sh
 python -m pytest -q

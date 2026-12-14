@@ -1,5 +1,6 @@
 """Run native Nextcord commands and gateway handlers without a Discord connection."""
 
+import asyncio
 import sqlite3
 from dataclasses import replace
 from importlib.resources import files
@@ -203,6 +204,86 @@ async def test_ai_routes_and_isolation(cfg, monkeypatch, kind):
         await cog.on_message(msg(ix, "ignored"))
         complete.assert_awaited_once()
         assert not await cog.history((1, 8))
+
+
+@pytest.mark.parametrize("change", ["enable", "model", "permissions"])
+async def test_queued_message_skipped_after_ai_scope_change(cfg, monkeypatch, change):
+    complete = AsyncMock(return_value=dict(text="answer", model="Ollama", tokens=1, seconds=1))
+    monkeypatch.setattr(ai, "complete", complete)
+    ix = target()
+    async with application(cfg) as bot:
+        cog = bot.get_cog("AI")
+        await invoke(cog, "bind", ix, "Ollama", None, change != "enable")
+        async with cog.locks[1, 8]:
+            pending = asyncio.create_task(cog.on_message(msg(ix, "queued")))
+            await asyncio.sleep(0)
+            if change == "permissions":
+                ix.channel.permissions_for.return_value.read_message_history = False
+            else:
+                route = cog.bindings.get(1, "ai", 8)
+                updated = replace(
+                    route, auto_chat=True, model="Gemini" if change == "model" else "Ollama"
+                )
+                await cog.bindings.set(1, "ai", updated, 8)
+        await pending
+        complete.assert_not_awaited()
+        ix.channel.send.assert_not_awaited()
+        assert not await cog.history((1, 8))
+
+
+async def test_recall_repairs_missed_edit_and_invalidates_embedding(cfg):
+    ix = target(5)
+    async with application(cfg) as bot:
+        cog = bot.get_cog("Knowledge")
+        await cog.on_message(msg(ix, "before"))
+        await cog.db.execute("INSERT INTO note_embedding VALUES(81,'local',X'00')")
+        ix.channel.fetch_message = AsyncMock(return_value=msg(ix, "after"))
+        await invoke(cog, "recall", ix, "before")
+        assert ix.edit_original_message.await_args.kwargs["view"] is None
+        assert not await cog.search("before")
+        assert not await cog.db.execute_fetchall("SELECT id FROM note_embedding")
+        assert "after" in await invoke(cog, "recall", ix, "after")
+
+
+@pytest.mark.parametrize("change", ["edit", "delete", "rebind", "permission", "stale_response"])
+async def test_recall_repair_does_not_overwrite_newer_events(cfg, change):
+    ix = target(5)
+    async with application(cfg) as bot:
+        cog = bot.get_cog("Knowledge")
+        await cog.on_message(msg(ix, "original"))
+
+        async def fetch(mid):
+            if change in ("edit", "stale_response"):
+                await cog.update(mid, "newest")
+            elif change == "delete":
+                await cog.delete([mid])
+            elif change == "rebind":
+                await invoke(cog, "bind", target(8))
+                await invoke(cog, "bind", target(5))
+            else:
+                ix.permissions.read_message_history = False
+            return msg(ix, "original" if change == "stale_response" else "outdated", mid)
+
+        ix.channel.fetch_message = fetch
+        await invoke(cog, "recall", ix, "original")
+        rows = await cog.db.execute_fetchall("SELECT body FROM note")
+        if change in ("edit", "stale_response"):
+            assert rows == [("newest",)]
+        else:
+            assert rows == ([] if change == "delete" else [("original",)])
+        assert ix.edit_original_message.await_args.kwargs.get("view") is None
+
+
+async def test_recall_removes_deleted_hit(cfg):
+    ix = target(5)
+    async with application(cfg) as bot:
+        cog = bot.get_cog("Knowledge")
+        await cog.on_message(msg(ix, "removed"))
+        ix.channel.fetch_message = AsyncMock(
+            side_effect=nc.NotFound(NS(status=404, reason="Missing"), "gone")
+        )
+        await invoke(cog, "recall", ix, "removed")
+        assert not await cog.search("removed")
 
 
 async def test_existing_workspace_protected(cfg):

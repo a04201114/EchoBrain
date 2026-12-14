@@ -33,7 +33,7 @@ Plays audio over Nextcord 3.2.0 DAVE voice + FFmpeg Opus. Playlists, bindings, a
 | `/play` | Same voice channel | Enqueue a guild-local track name or a single HTTPS YouTube / Bilibili video URL. |
 | `/search` | Same voice channel | Search YouTube (1–120 chars) and pick from an ephemeral menu (up to 10 results). |
 | `/panel` | Same voice channel | Post a new shared control panel in the current text channel (disables the previous panel). Use after restarts to recreate it. |
-| `/playlist` | Same voice channel (`delete`: **Manage Server**) | `list` playlists, `save` current track + queue, `load` sequentially, or `delete` a playlist (`name` required except for `list`). |
+| `/playlist` | Same voice channel (`delete`: **Manage Server**) | `list` playlists, `save` current track + queue, `load` sequentially, or `delete` a playlist (`name` required except for `list`). `list` and `delete` never start a voice connection. |
 | `/leave` | Same voice channel | Confirm via private warning embed to clear the queue, disconnect from voice, and release resources. |
 
 - **Panel Controls (Row 1)**: `⏮` Previous, `⏯` Pause/Resume, `⏭` Skip, `🔁`/`🔂` Repeat (Off / One / All), `⏹` Stop & Clear (with confirmation).
@@ -79,6 +79,7 @@ Set `ENABLE_AI=true` and `AI_MODEL` to one of the aliases below. Cloud models ap
 
 - **Thread Visibility Notice (`/workspace`)**: `/workspace` works in normal (public or private) Discord threads as well as the owner's DM. Inside a guild thread, messages from any member with read/send permissions in that thread are sent to the model and replies stay in that thread—use a private thread or DM if you need responses visible only to yourself.
 - **⚠️ `auto_chat` Public Reply Notice**: When `auto_chat=true` on a channel or thread bound via `/ai bind`, **any member who can read and send messages there will trigger public AI replies** using the bound model, persona, and up to 20 recent shared turns. Inform channel participants beforehand. Reply controls (`🔄` Retry, `◀`/`▶` versions, `📋` Copy Markdown, switch model) on shared channel replies are restricted to **Manage Server** or `OWNER_DISCORD_ID`.
+- A queued message is skipped if the channel binding changes or the sender loses the required permissions before processing.
 - **Workspace vs. Shared Channel Isolation**: A thread cannot run both an active personal `/workspace` and `/ai bind` at the same time, and shared vs. personal turn histories are stored separately (`turn.shared`). Estimated token counts are marked with `~` when a provider omits usage.
 
 #### 4. Google Nano Banana Image Generation (`image`)
@@ -115,7 +116,8 @@ Set `ENABLE_KNOWLEDGE=true`. You may optionally pre-seed `INBOX_GUILD_ID` and `I
 | `/inbox status` | **Manage Server** or `OWNER_DISCORD_ID` | Open the private UI v2 panel to view status and bind/unbind. |
 | `/recall` | Private `#inbox` members (View + Read History) | Search indexed notes (`query` 1–120 chars) and open a private paginated UI v2 card (up to 5 live-verified hits). |
 
-- **UI v2 Recall Card**: Displays note content, source channel, relative timestamp, retrieval mode (`lexical` / `semantic`), `◀`/`▶` pagination, `🔗` **Jump to Note** link, and `🧠` **Discuss** (when `ENABLE_AI=true`, opens a private modal to ask the default AI model about the selected note without exposing note text to any shared channel).
+- **Live checks** — EchoBrain checks each hit against Discord before displaying it. If it finds a missed edit or deletion, it hides that hit and updates the index for the next search. It only checks matching notes.
+- **Private results** — The card shows the source, relative time and retrieval mode (`lexical` or `semantic`). Use `◀`/`▶` to page through notes or `🔗` to open the original. With `ENABLE_AI=true`, submitting the 🧠 form sends the selected note and your question to the default model. Only you see the answer.
 - **Offline Hybrid Search**: Ranks results using SQLite FTS5 + local word and character 3-gram sparse cosine similarity (no external API required).
 - **Optional Local ONNX Semantic Search**: Install `pip install ".[embedding]"` (or Docker `--build-arg INSTALL_EMBEDDING=true`) and point `KNOWLEDGE_EMBEDDING_DIR` to a trusted local absolute directory containing `model.onnx` and `tokenizer.json` (CPU, max 256 tokens, never auto-downloads). Vectors are cached in SQLite; if inference fails, queries fall back automatically to offline lexical search with a footer notice.
 
@@ -129,11 +131,13 @@ Set `DEV_BRIDGE_ENABLED=true` (must be literally `true`), `OWNER_DISCORD_ID`, an
 | `/orca status` | `OWNER_DISCORD_ID` only | Open the private UI v2 panel to view status and bind/unbind. |
 | `/dev` | `OWNER_DISCORD_ID` (DM or bound private channel) | No arguments. Runs read-only `worktree show` (5s timeout) and returns workspace state, archived status, and child count. |
 
-Only timestamps, operation names, and status codes are logged to the SQLite `audit` table. The default Docker image does not include the Orca CLI.
+Only timestamps, operation names, and status codes are logged to the SQLite `audit` table. The default Docker image does not include the Orca CLI. For a custom Compose deployment, `ORCA_CLI_COMMAND` and `DEV_WORKSPACE` must refer to absolute paths inside the container.
 
 ---
 
 ## Quick Start
+
+Run these commands from the project root. After setting `DISCORD_TOKEN` in `.env`, use `--check-config` to check the effective settings offline. It leaves the database untouched and does not verify credentials or connectivity.
 
 ### Discord Bot Setup
 1. Create an application and bot in the [Discord Developer Portal](https://discord.com/developers/applications).
@@ -144,21 +148,21 @@ Only timestamps, operation names, and status codes are logged to the SQLite `aud
 ### Option A: Docker Compose (Recommended for NAS / Production)
 
 ```sh
-cp .env.example .env
+cp -n .env.example .env
 # Edit .env and set DISCORD_TOKEN (plus any optional M2 flags)
 mkdir -p data media
 
 # Validate config and build
 docker compose config --quiet
 docker compose build
-docker compose run --rm --no-deps echobrain python -m echobrain --help
+docker compose run --rm --no-deps echobrain python -m echobrain --check-config
 
 # Start in background
 docker compose up -d
 docker compose ps
 ```
 
-To include optional local ONNX embeddings in the container:
+For local ONNX search, mount the model directory read-only in the container (for example, add `./models:/models:ro` to `volumes`), set `KNOWLEDGE_EMBEDDING_DIR=/models` in `.env` and rebuild before starting the service.
 
 ```sh
 docker compose build --build-arg INSTALL_EMBEDDING=true
@@ -173,7 +177,8 @@ docker compose build --build-arg INSTALL_EMBEDDING=true
 ```sh
 uv venv --python 3.12
 uv pip install ".[test]"          # or "." for runtime only, ".[embedding]" for ONNX
-cp .env.example .env              # Windows PowerShell: Copy-Item .env.example .env
+cp -n .env.example .env
+. .venv/bin/activate
 ```
 
 #### Using standard `venv` + `pip`
@@ -199,10 +204,11 @@ Replace `GUILD_ID` with your Discord server's numeric ID. `--demo` runs offline 
 
 ```sh
 python -m echobrain --demo media/GUILD_ID/demo.wav
+python -m echobrain --check-config
 python -m echobrain
 ```
 
-*(You can also run the installed `echobrain` entry point or `uv run echobrain`.)* Once global slash commands sync, join a voice channel and test with `/play source:demo`.
+In PowerShell, use `.\.venv\Scripts\python.exe` in place of `python` if the environment is inactive. Once global commands sync, join a voice channel and try `/play source:demo`.
 
 ---
 
@@ -228,7 +234,9 @@ See [`.env.example`](.env.example) for the complete template. Environment variab
 
 ## Offline Tests & Packaging
 
-The test suite contains **167 offline tests** covering core music, SQLite v1–v4 migrations, Milestone 2 integrations, persistent channel bindings, and UI v2 panels. Tests use synthetic audio and mocked Discord/CDN responses with `pytest-socket` restricting network calls to loopback/local sockets:
+CI runs the offline suite on Python 3.12 and 3.13. It covers configuration, playback, SQLite migrations, integrations, channel bindings and interactive panels. Tests use synthetic audio and mocked Discord/CDN responses, with `pytest-socket` limiting connections to local sockets and loopback.
+
+You can also start the bot with the installed `echobrain` command or `uv run echobrain`. For packaging with `uv`, run `uv build` instead of the `pip wheel` step below.
 
 ```sh
 python -m pytest -q

@@ -1,3 +1,4 @@
+import asyncio
 from functools import partial
 from string import Formatter
 from types import SimpleNamespace as NS
@@ -259,6 +260,41 @@ async def test_invalid_play_before_join(bot):
     await bot.music.play.callback(bot.music, ix, "../bad")
     ix.user.voice.channel.connect.assert_not_awaited()
     assert ix.edit_original_message.await_args.kwargs["content"] == tr("zh-TW", "invalid")
+
+
+async def test_playlist_management_without_connecting(bot):
+    ix = fake(manager=True)
+    ix.response.is_done = lambda: True
+    music = bot.music
+    await bot.storage.playlists.save(1, "demo", (Track("local", "tone", "tone"),))
+    await music.playlist.callback(music, ix, "list", "")
+    assert ix.edit_original_message.await_args.kwargs["content"] == "demo"
+    ix.permissions = NS(manage_guild=False)
+    await music.playlist.callback(music, ix, "delete", "demo")
+    assert ix.edit_original_message.await_args.kwargs["content"] == tr("zh-TW", "manager")
+    assert await bot.storage.playlists.names(1) == ("demo",)
+    ix.permissions.manage_guild = True
+    await music.playlist.callback(music, ix, "delete", "demo")
+    assert not await bot.storage.playlists.names(1)
+    ix.user.voice.channel.connect.assert_not_awaited()
+    assert not music.players and not music.workers
+
+
+async def test_shutdown_drains_music_search(tmp_path, monkeypatch):
+    started = asyncio.Event()
+
+    async def blocked(query):
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("echobrain.cogs.music.search_youtube", blocked)
+    async with application(Settings(tmp_path)) as bot:
+        ix = fake()
+        setup_player(bot, ix)
+        task = asyncio.create_task(bot.music.search.callback(bot.music, ix, "song"))
+        await asyncio.wait_for(started.wait(), 2)
+    assert task.cancelled() and not bot.inflight
+    assert not bot.music.players and not bot.music.workers
 
 
 async def test_last_listener_departure_is_guild_scoped(bot):

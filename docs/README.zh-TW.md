@@ -33,7 +33,7 @@
 | `/play` | 同語音頻道 | 加入本機音檔名稱，或單支 YouTube / Bilibili HTTPS 影片網址。 |
 | `/search` | 同語音頻道 | 以 1–120 字關鍵字搜尋 YouTube，從私人選單挑選後加入（最多 10 筆）。 |
 | `/panel` | 同語音頻道 | 在目前文字頻道建立新的共用控制面板並停用舊面板。重啟後可用此指令重建。 |
-| `/playlist` | 同語音頻道（`delete` 需**管理伺服器**） | `list` 列出、`save` 儲存目前曲目與佇列、`load` 依序加入、`delete` 刪除（除 `list` 外皆需填 `name`）。 |
+| `/playlist` | 同語音頻道（`delete` 需**管理伺服器**） | `list` 列出、`save` 儲存目前曲目與佇列、`load` 依序加入、`delete` 刪除（除 `list` 外皆需填 `name`）。 `list` 和 `delete` 不會讓機器人加入語音頻道。 |
 | `/leave` | 同語音頻道 | 透過私人警告卡片確認後清空佇列、離開語音頻道並釋放資源。 |
 
 - **面板第一列**：`⏮` 上一首、`⏯` 暫停/繼續、`⏭` 跳曲、`🔁`/`🔂` 循環（關 / 單曲 / 全部）、`⏹` 停止並清空（需確認）。
@@ -79,6 +79,7 @@
 
 - **討論串可見範圍提醒（`/workspace`）**：`/workspace` 支援一般（公開或私有）討論串與擁有者私訊。在伺服器討論串內，所有具備該串讀取與發言權限的成員送出的訊息皆可能送往模型，且回覆留在原串；若僅希望本人可見，請在私有討論串或私訊中使用。
 - **⚠️ `auto_chat` 公開回覆提醒**：當綁定頻道或討論串開啟 `auto_chat=true` 時，**該頻道內任何具備讀取與發言權限的成員送出一般訊息或回覆，都會觸發 AI 公開回覆**，並連同人設與最近 20 輪共享上下文傳送至所選模型。請務必事先告知成員。共享頻道回覆上的操作按鈕（`🔄` 重答、`◀`/`▶` 版本切換、`📋` 下載 Markdown、換模型）僅限**管理伺服器**或 `OWNER_DISCORD_ID` 使用。
+- 訊息等待處理期間，若頻道重新綁定、變更模型或發送者失去必要權限，機器人會略過該則訊息。
 - **工作區與共享頻道隔離**：同一討論串不可同時啟用個人 `/workspace` 與 `/ai bind`，且兩者對話紀錄彼此獨立保存（`turn.shared`）。供應商未回傳用量時，估計 token 數標示為 `~`。
 
 #### 4. Google Nano Banana 圖片生成與編輯（`image`）
@@ -115,7 +116,8 @@
 | `/inbox status` | **管理伺服器**或 `OWNER_DISCORD_ID` | 開啟私人 UI v2 面板檢視狀態並綁定／解綁。 |
 | `/recall` | 私有 `#inbox` 成員（檢視＋讀取歷史） | 檢索筆記（`query` 1–120 字），開啟私人分頁 UI v2 卡片（最多 5 筆經 Discord 即時核對的結果）。 |
 
-- **UI v2 檢索卡片**：顯示筆記內容、來源頻道、相對時間、檢索模式（`lexical`／`semantic`）、`◀`/`▶` 翻頁、`🔗` **跳轉原文**連結，以及 `🧠` **討論**按鈕（啟用 `ENABLE_AI=true` 時開啟私人表單，讓預設 AI 模型私密回答關於該則筆記的問題，絕不將筆記內容外洩至公開頻道）。
+- **原文核對**　顯示或翻頁前會向 Discord 核對命中的筆記。若發現離線期間漏掉的編輯或刪除，會隱藏舊結果並更新索引，供下次搜尋使用。此流程只核對命中的筆記。
+- **私人檢索卡片**　卡片會顯示來源頻道、相對時間與檢索模式（`lexical` 或 `semantic`）。使用 `◀`／`▶` 翻頁，或按 `🔗` 跳轉原文。啟用 `ENABLE_AI=true` 時，送出 `🧠` 討論表單會將該則筆記與問題傳送至預設 AI 模型，回答僅對你顯示。
 - **離線混合檢索**：結合 SQLite FTS5 與本機詞彙、字元三元組稀疏向量餘弦相似度，無須外部模型或 API。
 - **選配本機 ONNX 語意檢索**：安裝 `.[embedding]`（或 Docker 建置參數 `--build-arg INSTALL_EMBEDDING=true`），將 `KNOWLEDGE_EMBEDDING_DIR` 指向管理員備妥的可信本機絕對目錄（內含 `model.onnx` 與 `tokenizer.json`，CPU 推論、最多 256 tokens、不自動下載）。向量快取於 SQLite，若推論失敗會自動降級回離線詞彙檢索並在卡片註腳提示。
 
@@ -129,11 +131,13 @@
 | `/orca status` | 僅限 `OWNER_DISCORD_ID` | 開啟私人 UI v2 面板檢視狀態並綁定／解綁。 |
 | `/dev` | `OWNER_DISCORD_ID`（私訊或已綁定私有頻道） | 無參數。執行唯讀本機 `worktree show`（逾時 5 秒），僅回傳工作區狀態、封存狀態與子項數。 |
 
-SQLite `audit` 表僅記錄時間、操作名稱與結果代碼。預設 Docker 映像不包含 Orca CLI。
+SQLite `audit` 表僅記錄時間、操作名稱與結果代碼。預設 Docker 映像不包含 Orca CLI。使用自訂 Compose 映像時，`ORCA_CLI_COMMAND` 和 `DEV_WORKSPACE` 必須使用容器內的絕對路徑。
 
 ---
 
 ## 快速開始（Quick Start）
+
+請在專案根目錄執行下列指令。填好 `.env` 的 `DISCORD_TOKEN` 後，可用 `--check-config` 離線檢查生效的設定。這項檢查不會開啟資料庫、驗證憑證是否有效或測試網路連線。
 
 ### Discord 機器人建立與權限
 1. 至 [Discord Developer Portal](https://discord.com/developers/applications) 建立應用程式與 Bot。
@@ -144,21 +148,21 @@ SQLite `audit` 表僅記錄時間、操作名稱與結果代碼。預設 Docker 
 ### 方式一：Docker Compose（NAS / 正式部署建議）
 
 ```sh
-cp .env.example .env
+cp -n .env.example .env
 # 編輯 .env 填入 DISCORD_TOKEN 與需要的選配開關
 mkdir -p data media
 
 # 驗證設定並建置映像
 docker compose config --quiet
 docker compose build
-docker compose run --rm --no-deps echobrain python -m echobrain --help
+docker compose run --rm --no-deps echobrain python -m echobrain --check-config
 
 # 背景啟動
 docker compose up -d
 docker compose ps
 ```
 
-若需在容器內啟用選配的本機 ONNX 語意檢索：
+若需使用本機 ONNX 語意檢索，請將模型目錄以唯讀方式掛載到容器（例如在 `volumes` 加入 `./models:/models:ro`），在 `.env` 設定 `KNOWLEDGE_EMBEDDING_DIR=/models`，並於啟動服務前執行下列建置指令。
 
 ```sh
 docker compose build --build-arg INSTALL_EMBEDDING=true
@@ -173,7 +177,8 @@ docker compose build --build-arg INSTALL_EMBEDDING=true
 ```sh
 uv venv --python 3.12
 uv pip install ".[test]"          # 僅執行可改用 "."；需 ONNX 語意檢索用 ".[embedding]"
-cp .env.example .env              # Windows PowerShell: Copy-Item .env.example .env
+cp -n .env.example .env
+. .venv/bin/activate
 ```
 
 #### 使用標準 `venv` + `pip`
@@ -199,10 +204,11 @@ cp -n .env.example .env
 
 ```sh
 python -m echobrain --demo media/GUILD_ID/demo.wav
+python -m echobrain --check-config
 python -m echobrain
 ```
 
-*（亦可使用安裝後的 `echobrain` 指令或 `uv run echobrain`。）* 待全域指令同步後加入語音頻道，輸入 `/play source:demo` 即可驗證。
+若 PowerShell 尚未啟用虛擬環境，請將上述 `python` 換成 `.\.venv\Scripts\python.exe`。全域指令同步後，加入語音頻道，輸入 `/play source:demo` 即可驗證。
 
 ---
 
@@ -228,7 +234,9 @@ python -m echobrain
 
 ## 離線測試與封裝
 
-測試套件共含 **167 項離線測試**，涵蓋核心音樂、SQLite v1–v4 遷移、Milestone 2 整合、持久化頻道綁定與 UI v2 互動面板。測試使用合成音檔與模擬 Discord / CDN 回應，並由 `pytest-socket` 限制連線於 loopback 與本機 socket：
+CI 使用 Python 3.12 和 3.13 執行離線測試，涵蓋設定檢查、音樂播放、SQLite 遷移、選配模組、頻道綁定與互動面板。測試使用合成音檔及模擬的 Discord 和 CDN 回應，並透過 `pytest-socket` 將連線限制在本機 socket 和 loopback。
+
+亦可使用安裝後的 `echobrain` 指令或 `uv run echobrain` 啟動。若使用 `uv` 封裝，請將下方的 `pip wheel` 步驟換成 `uv build`。
 
 ```sh
 python -m pytest -q

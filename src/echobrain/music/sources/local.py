@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from ..tracks import (
@@ -11,13 +12,16 @@ from ..tracks import (
 )
 
 
+def _reserved(name: str) -> bool:
+    if os.name != "nt":
+        return False
+    if hasattr(os.path, "isreserved"):
+        return os.path.isreserved(name)
+    return Path(name).is_reserved()  # Python 3.12
+
+
 def local_path(base: Path, name: str) -> Path:
-    if (
-        not MEDIA_ID.fullmatch(name)
-        or base.is_symlink()
-        or base.is_junction()
-        or (base / name).is_reserved()
-    ):
+    if not MEDIA_ID.fullmatch(name) or base.is_symlink() or base.is_junction() or _reserved(name):
         raise MediaError("請輸入媒體名稱（不含副檔名），或允許的 YouTube 連結。")
     matches = [
         path

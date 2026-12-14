@@ -281,7 +281,17 @@ class AI(commands.Cog):
             )
         ):
             return
+        route = self.bindings.get(key[0], "ai", key[1])
+        if route and not route.auto_chat:
+            return
         async with self.locks[key]:
+            # A previous reply can take minutes. Never hand a queued prompt to a
+            # replacement binding, or process it after losing channel access.
+            if (
+                route is not self.bindings.get(key[0], "ai", key[1])
+                or self.key(msg.channel, msg.author) != key
+            ):
+                return
             ws = await self.workspace_for(key)
             if not ws or ws.archived:
                 return

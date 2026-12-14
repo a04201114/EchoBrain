@@ -226,9 +226,10 @@ class Knowledge(commands.Cog):
                 best = sorted(best + batch, reverse=True)[:5]
         return best
 
-    def allowed(self, ix):
+    def allowed(self, ix, route=None):
         return (
             guild_channel(ix)
+            and (route is None or route is self.bindings.get(ix.guild_id, "inbox"))
             and self.scope(ix.guild_id) == (ix.guild_id, ix.channel.id)
             and self.private(ix.channel)
             and self.readable(ix)
@@ -238,6 +239,32 @@ class Knowledge(commands.Cog):
         permission = ix.channel.permissions_for(ix.user)
         resolved = getattr(ix, "permissions", permission)
         return all(p.view_channel and p.read_message_history for p in (permission, resolved))
+
+    async def verified_note(self, ix, route, mid, body):
+        """Return only a live, unchanged hit. Repair missed edits for the next search."""
+        if not self.allowed(ix, route):
+            return None
+        scope = ix.guild_id, ix.channel.id
+        try:
+            live = await ix.channel.fetch_message(mid)
+        except nc.NotFound:
+            live = None
+        # All gateway writers and rebindings use this lock. A newer event may
+        # have arrived during the fetch, including a deletion of the entire note.
+        async with self.lock:
+            rows = await self.db.execute_fetchall(
+                "SELECT 1 FROM note WHERE guild=? AND channel=? AND id=? AND body=?",
+                (*scope, mid, body),
+            )
+            if not rows or not self.allowed(ix, route):
+                return None
+            if live is None or live.author.bot or live.webhook_id:
+                await self.delete([mid], scope)
+            elif live.content != body:
+                await self.update(mid, live.content, scope)
+            else:
+                return live
+        return None
 
     @slash("recall")
     @managed
@@ -249,18 +276,14 @@ class Knowledge(commands.Cog):
             return await ix.edit_original_message(content=t("inbox_unbound"))
         if not self.allowed(ix):
             return await ix.edit_original_message(content=t("denied"))
+        route = self.bindings.get(ix.guild_id, "inbox")
+
         try:
             results = []
             for _, mid, body in await self.search(query, scope):
-                # Suppress edits/deletes missed while the gateway was offline.
-                try:
-                    live = await ix.channel.fetch_message(mid)
-                except nc.NotFound:
-                    await self.delete([mid], scope)
-                    continue
-                if live.content == body and not live.author.bot and not live.webhook_id:
+                if live := await self.verified_note(ix, route, mid, body):
                     results.append((mid, body, live.jump_url))
-            if not self.allowed(ix):
+            if not self.allowed(ix, route):
                 return await ix.edit_original_message(content=t("denied"))
             view = RecallView(self, ix, t, results) if results else None
             await ix.edit_original_message(

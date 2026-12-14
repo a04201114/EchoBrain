@@ -10,15 +10,18 @@ from dotenv import load_dotenv
 
 from .bootstrap import application
 from .music.sources.local import make_demo
-from .settings import Settings
+from .settings import ConfigurationError, Settings
 
 
-async def serve():
+def configuration():
     load_dotenv(".env", interpolate=False)
     token = os.environ.pop("DISCORD_TOKEN", "").strip()
     if not token:
-        raise SystemExit("Set DISCORD_TOKEN before starting EchoBrain.")
-    settings = Settings.from_env()
+        raise ConfigurationError("Set DISCORD_TOKEN before starting EchoBrain.")
+    return token, Settings.from_env()
+
+
+async def serve(token, settings):
     async with application(settings) as bot:
         # Let Compose SIGTERM unwind the same cleanup path as Ctrl+C.
         loop = asyncio.get_running_loop()
@@ -34,8 +37,14 @@ async def serve():
 
 def main():
     parser = argparse.ArgumentParser(prog="echobrain")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--demo", type=Path, metavar="PATH", help="Write a synthetic WAV and exit offline"
+    )
+    mode.add_argument(
+        "--check-config",
+        action="store_true",
+        help="Validate environment settings offline without opening the database",
     )
     args = parser.parse_args()
     if args.demo:
@@ -47,7 +56,13 @@ def main():
         return
     logging.disable(logging.CRITICAL)
     try:
-        asyncio.run(serve())
+        token, settings = configuration()
+        if args.check_config:
+            print("Configuration OK. Credentials and connectivity were not tested.")
+            return
+        asyncio.run(serve(token, settings))
+    except ConfigurationError as error:
+        raise SystemExit(str(error)) from None
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     except Exception:

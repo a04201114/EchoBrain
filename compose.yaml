@@ -38,6 +38,7 @@ services:
       KNOWLEDGE_EMBEDDING_DIR: "${KNOWLEDGE_EMBEDDING_DIR:-}"
       DEV_BRIDGE_ENABLED: "${DEV_BRIDGE_ENABLED:-false}"
       DEV_WORKSPACE: "${DEV_WORKSPACE:-}"
+      ORCA_CLI_COMMAND: "${ORCA_CLI_COMMAND:-}"
     volumes:
       - ./data:/data
       - ./media:/media:ro

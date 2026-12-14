@@ -36,7 +36,7 @@ echobrain = "echobrain.__main__:main"
 packages = ["src/echobrain"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/README.md", "/LICENSE", "/pyproject.toml", "/compose.yaml", "/Dockerfile", "/.dockerignore", "/.github/workflows/ci.yml", "/.env.example"]
+include = ["/src", "/tests", "/README.md", "/docs/README.*.md", "/LICENSE", "/pyproject.toml", "/compose.yaml", "/Dockerfile", "/.dockerignore", "/.github/workflows/ci.yml", "/.env.example"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

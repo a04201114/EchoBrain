@@ -48,31 +48,17 @@ class RecallView(PrivatePanel):
         )
 
     def allowed(self, ix):
-        return (
-            self.valid(ix)
-            and self.route is self.cog.bindings.get(ix.guild_id, "inbox")
-            and self.cog.allowed(ix)
-        )
+        return self.valid(ix) and self.cog.allowed(ix, self.route)
 
     async def current(self, ix, page):
         if not self.allowed(ix):
             return False
         mid, body, _ = self.results[page]
         try:
-            live = await ix.channel.fetch_message(mid)
+            live = await self.cog.verified_note(ix, self.route, mid, body)
         except nc.HTTPException:
             return False
-        rows = await self.cog.db.execute_fetchall(
-            "SELECT 1 FROM note WHERE guild=? AND channel=? AND id=? AND body=?",
-            (ix.guild_id, ix.channel.id, mid, body),
-        )
-        return (
-            bool(rows)
-            and live.content == body
-            and not live.author.bot
-            and not live.webhook_id
-            and self.allowed(ix)
-        )
+        return live is not None and self.allowed(ix)
 
     @managed
     async def click(self, action, ix):

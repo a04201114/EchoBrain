@@ -8,6 +8,7 @@ import nextcord as nc
 from nextcord.ext import commands
 
 from ..i18n import localized, option, personal, reason, slash, tr
+from ..lifecycle import managed
 from ..music.player import Player
 from ..music.sources import parse
 from ..music.sources.youtube import search_youtube
@@ -15,7 +16,7 @@ from ..music.tracks import MediaError
 from ..storage.bindings import Binding
 from ..ui.music_views import Confirm, MusicView, Results
 from ..ui.theme import WARN, display, panel_embed
-from .bindings import binding_command
+from .bindings import binding_command, manager
 
 
 def channel(ix):
@@ -237,6 +238,7 @@ class Music(commands.Cog):
     async def disconnect(self, ix: nc.Interaction):
         await self.run(ix, "leave")
 
+    @managed
     async def run(self, ix, action, value=""):
         t = partial(tr, self.bot.settings.default)
         try:
@@ -249,12 +251,21 @@ class Music(commands.Cog):
             repo = self.bot.storage.playlists
             if g in self.players:
                 self.require(ix)
+            if action == "list":
+                names = await repo.names(g)
+                content = "\n".join(display(n) for n in names) or t("nothing")
+                return await ix.edit_original_message(content=content, view=None)
+            if action == "delete":
+                if not manager(ix):
+                    raise MediaError("manager")
+                await repo.delete(g, value)
+                return await ix.edit_original_message(content=t("ok"), view=None)
             tracks = ()
             if action == "play":
                 tracks = (parse(value, self.bot.settings.media / str(g)),)
             elif action == "load":
                 tracks = await repo.load(g, value)
-            if action in ("leave", "save", "delete"):
+            if action in ("leave", "save"):
                 p = self.require(ix)
             else:
                 p = await self.connect(ix)
@@ -280,13 +291,6 @@ class Music(commands.Cog):
             elif action == "save":
                 s = p.state
                 await repo.save(g, value, ((s.current,) if s.current else ()) + s.waiting)
-            elif action == "delete":
-                if not ix.user.guild_permissions.manage_guild:
-                    raise MediaError("manager")
-                await repo.delete(g, value)
-            elif action == "list":
-                names = await repo.names(g)
-                content = "\n".join(display(n) for n in names) or t("nothing")
             if action == "leave":
                 await ix.edit_original_message(
                     embed=nc.Embed(description=content, colour=WARN), view=view

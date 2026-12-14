@@ -264,6 +264,8 @@ async def test_note_access_rechecked(cfg, change, monkeypatch):
             view.stop()
         await submit(modal, "question").callback(ix)
         assert complete.await_count == int(change == "during")
+        if change == "edited":
+            assert (await cog.search("changed"))[0][2] == "changed"
         assert value(ix) in (t("denied"), t("stale"))
         ix.channel.send.assert_not_awaited()
 
