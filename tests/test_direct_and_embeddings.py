@@ -55,7 +55,7 @@ async def test_confirmation_owner_scope_and_persistence(cfg, smtp, monkeypatch):
         other.channel.id = 6
         await view.children[0].callback(other)
         await view.children[0].callback(interaction(nc.TextChannel))
-        assert (await bot.storage.direct.get(3))[0] == "off"
+        assert (await bot.storage.direct.get(3))[0] == "unset"
         ix.id = 900
         await view.children[0].callback(ix)
         assert ix.response.edit_message.await_args.kwargs["view"] is None
@@ -98,8 +98,6 @@ async def test_switch_ai_to_mail_and_back(cfg, smtp, monkeypatch):
         ix.id = 892
         await choose(bot, ix)
         assert (await cog.workspace_for((0, 3))).archived
-        await cog.workspace.callback(cog, ix)
-        assert value(ix) == tr("en-US", "unbind_first")
         smtp.side_effect = TimeoutError
         failed = msg(ix, "SMTP error", 893)
         await dispatch(bot, failed)

@@ -15,7 +15,7 @@ from test_discord import control, fake, setup_player
 from echobrain import mail, models
 from echobrain.bootstrap import application
 from echobrain.cogs import ai, dev_bridge, image
-from echobrain.cogs.dotmail import COLORS
+from echobrain.cogs.dotmail import COLORS, Actions
 from echobrain.i18n import TEXT, tr
 from echobrain.settings import FUTURE, PROVIDERS, MailSettings, Settings
 from echobrain.ui import mood
@@ -33,7 +33,8 @@ def cfg(tmp_path):
         gemini_key="example",
         inbox_guild=1,
         inbox_channel=5,
-        mail=MailSettings("test@example.org", "example", "target@example.org"),
+        # Exercise the original manual binding workflow in this suite.
+        mail=MailSettings("test@example.org", "example", "target@example.org", auto_bind=False),
         workspace=tmp_path,
     )
 
@@ -103,7 +104,7 @@ async def test_migration_and_all_commands(cfg):
         )
         db.execute("INSERT INTO languages VALUES('user',7,'ja')")
     async with application(cfg) as bot:
-        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(4,)]
+        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(5,)]
         assert await bot.storage.languages.get(None, 7) == "ja"
         assert bot.intents.message_content and bot.intents.dm_messages
 
@@ -501,7 +502,7 @@ async def test_smtp_owner_and_dedup(app, smtp):
 async def test_alert_restart_reply_snooze_done(cfg, monkeypatch, smtp):
     imap = MagicMock()
     monkeypatch.setattr(mail.imaplib, "IMAP4_SSL", imap)
-    box = imap.return_value.__enter__.return_value
+    box = imap.return_value
     box.select.return_value = ("OK", [b"2"])
     box.response.return_value = ("UIDVALIDITY", [b"4"])
     box.uid.side_effect = lambda op, *args: (
@@ -522,8 +523,10 @@ async def test_alert_restart_reply_snooze_done(cfg, monkeypatch, smtp):
         await cog.deliver()
         owner.send.assert_awaited_once()
         args = owner.send.await_args.kwargs
-        assert args["embed"].colour.value == COLORS["urgent"]
-        buttons = args["view"].children
+        assert args["content"].startswith("hello\n-# <t:")
+        assert "embed" not in args
+        # Already-posted alert cards still route to the persistent controls.
+        buttons = next(v.children for v in b.all_views if isinstance(v, Actions))
         await buttons[0].callback(ix)
         await submit(ix.response.send_modal.await_args.args[0], "reply").callback(ix)
         sent = smtp.return_value.__enter__.return_value.send_message.call_args
@@ -609,7 +612,7 @@ async def test_shutdown_cancels_active_stream(cfg, monkeypatch):
 async def test_delivery_retries_account_and_uid(app, monkeypatch):
     cog = app.get_cog("DotMail")
     rows = [("4:5", None, "[Dot] Info", "body", 123)] * 2
-    monkeypatch.setattr(mail, "receive", Mock(return_value=(rows, {"4": 5})))
+    monkeypatch.setattr(mail.Inbox, "receive", Mock(return_value=(rows, {"4": 5}, False)))
     await cog.poll()
     owner = NS(send=AsyncMock(side_effect=TimeoutError))
     monkeypatch.setattr(app, "get_user", lambda _: owner)
@@ -617,7 +620,7 @@ async def test_delivery_retries_account_and_uid(app, monkeypatch):
         await cog.db.execute("UPDATE outbox SET due=1")
         await cog.deliver()
     assert owner.send.await_count == 3
-    assert owner.send.await_args.kwargs["embed"].colour.value == COLORS["info"]
+    assert owner.send.await_args.kwargs["content"] == "body\n-# <t:123:f>"
     assert await cog.db.execute_fetchall("SELECT attempts FROM outbox") == [(3,)]
 
 

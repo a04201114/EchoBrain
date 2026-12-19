@@ -92,7 +92,7 @@ class Storage:
         db = await aiosqlite.connect(path, isolation_level=None)
         try:
             version = (await db.execute_fetchall("PRAGMA user_version"))[0][0]
-            if version > 4:
+            if version > 5:
                 raise ValueError("Unsupported database version")
             if version < 1:
                 await db.executescript(
@@ -116,6 +116,12 @@ class Storage:
                 await db.executescript(
                     files(__package__)
                     .joinpath("migrations", "004_bindings.sql")
+                    .read_text(encoding="utf-8")
+                )
+            if version < 5:
+                await db.executescript(
+                    files(__package__)
+                    .joinpath("migrations", "005_dotmail.sql")
                     .read_text(encoding="utf-8")
                 )
             return cls(db)

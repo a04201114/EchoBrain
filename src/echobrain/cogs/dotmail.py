@@ -3,10 +3,12 @@
 import asyncio
 import hashlib
 import json
+import logging
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from io import BytesIO
+from threading import Event
 from time import time
 
 import nextcord as nc
@@ -66,7 +68,8 @@ class Binding(nc.ui.View):
     def __init__(self, cog, channel, state, t):
         super().__init__(timeout=90)
         self.cog, self.channel, self.state, self.t = cog, channel, state, t
-        self.bound = state[:3] == ("mail", channel, cog.identity)
+        self.automatic = state[0] == "unset" and cog.cfg.auto_bind
+        self.bound = self.automatic or state[:3] == ("mail", channel, cog.identity)
         key = "unbind_dm" if self.bound else "bind_dm"
         button(
             self,
@@ -100,8 +103,28 @@ class DotMail(commands.Cog):
         bot.add_view(Actions(self, partial(tr, bot.settings.default)))
         self.tasks = []
         self.lock = asyncio.Lock()
+        self.send_lock = asyncio.Lock()
+        self.stop = Event()
+        self.pending_delivery = asyncio.Event()
 
-    async def transmit(self, event, body, reply=None):
+    async def reply_target(self, reference):
+        if reference is not None:
+            rows = await self.db.execute_fetchall(
+                """SELECT subject,email_message_id FROM mail_exchange
+                WHERE account=? AND discord_message_id=?""",
+                (self.account, reference),
+            )
+        else:
+            now = int(time())
+            rows = await self.db.execute_fetchall(
+                """SELECT subject,email_message_id FROM mail_exchange
+                WHERE account=? AND updated_at BETWEEN ? AND ?
+                ORDER BY updated_at DESC,rowid DESC LIMIT 1""",
+                (self.account, now - 86400, now),
+            )
+        return rows[0] if rows else None
+
+    async def transmit(self, event, body, reply=None, *, reference=None):
         if not body.strip() or len(body) > 4000:
             return "invalid"
         claim = await self.db.execute(
@@ -109,11 +132,21 @@ class DotMail(commands.Cog):
         )
         if not claim.rowcount:
             return "duplicate"
-        try:
-            await asyncio.to_thread(mail.send, self.cfg, body, reply)
+        async with self.send_lock:
+            try:
+                target = reply or await self.reply_target(reference)
+                subject, mid = await asyncio.to_thread(mail.send, self.cfg, body, target)
+            except Exception:
+                return "uncertain"
+            try:
+                await self.db.execute(
+                    "INSERT INTO mail_exchange VALUES(?,?,?,?,?,1)",
+                    (self.account, event, subject, mid, int(time())),
+                )
+            except Exception:
+                # SMTP already accepted the message. Never encourage a second send.
+                logging.getLogger(__name__).error("Could not save Dot reply target")
             return "sent"
-        except Exception:
-            return "uncertain"
 
     @direct("dot")
     @managed
@@ -132,7 +165,14 @@ class DotMail(commands.Cog):
             return await ix.edit_original_message(content=t("denied"))
         state = await self.direct.get(self.owner)
         view = Binding(self, ix.channel.id, state, t)
-        text = t("binding_active" if view.bound else "binding_prompt", target=self.cfg.target)
+        key = (
+            "binding_auto"
+            if view.automatic
+            else "binding_active"
+            if view.bound
+            else "binding_prompt"
+        )
+        text = t(key, target=self.cfg.target)
         await ix.edit_original_message(
             embed=nc.Embed(
                 title=t("dotbind"), description=text, colour=SUCCESS if view.bound else IDLE
@@ -190,40 +230,93 @@ class DotMail(commands.Cog):
             return
         explicit = text.casefold().startswith("dot:")
         async with self.direct.lock:
-            if not await self.direct.claim(msg, "explicit" if explicit else "mail", self.identity):
+            if not await self.direct.claim(
+                msg,
+                "explicit" if explicit else "mail",
+                self.identity,
+                auto_bind=self.cfg.auto_bind and len(text) <= 4000,
+            ):
                 return
-        result = await self.transmit(msg.id, text[4:].strip() if explicit else text)
+        ref = getattr(msg, "reference", None)
+        reference = None
+        if ref is not None or getattr(msg, "type", None) == nc.MessageType.reply:
+            # An unresolved or foreign Reply must never select the latest thread.
+            reference = 0
+            if getattr(ref, "channel_id", msg.channel.id) == msg.channel.id and not getattr(
+                ref, "guild_id", None
+            ):
+                reference = getattr(ref, "message_id", None) or 0
+        if not explicit:
+            with suppress(Exception):
+                await msg.add_reaction("📨")
+        result = await self.transmit(
+            msg.id, text[4:].strip() if explicit else text, reference=reference
+        )
+        if not explicit:
+            with suppress(Exception):
+                await msg.remove_reaction("📨", self.bot.user)
+            with suppress(Exception):
+                await msg.add_reaction("✅" if result == "sent" else "⚠️")
+            if result == "sent":
+                return
         loc = await self.bot.storage.languages.get(None, self.owner, self.bot.settings.default)
         await msg.channel.send(tr(loc, result))
 
-    async def poll(self):
+    async def poll(self, *, watch=False):
         rows = await self.db.execute_fetchall(
             "SELECT cursor FROM mailbox WHERE account=?", (self.account,)
         )
-        items, cursor = await asyncio.to_thread(
-            mail.receive, self.cfg, json.loads(rows[0][0]) if rows else {}
-        )
+        cursor = json.loads(rows[0][0]) if rows else {}
+        inbox = mail.Inbox(self.cfg, self.stop)
+        try:
+            while not self.stop.is_set():
+                items, cursor, more = await self.imap_call(inbox, inbox.receive, cursor)
+                await self.enqueue(items, cursor)
+                if not more:
+                    break
+            if watch and not self.stop.is_set():
+                return await self.imap_call(inbox, inbox.idle)
+        finally:
+            with suppress(Exception):
+                await asyncio.to_thread(inbox.close)
+
+    async def imap_call(self, inbox, operation, *args):
+        # Cancelling to_thread alone leaves the worker using the socket.
+        worker = asyncio.create_task(asyncio.to_thread(operation, *args))
+        try:
+            return await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            self.stop.set()
+            if not (await asyncio.wait([worker], timeout=0.75))[0]:
+                with suppress(OSError):
+                    inbox.interrupt()
+            with suppress(Exception):
+                await worker
+            raise
+
+    async def enqueue(self, items, cursor):
         await self.db.executemany(
             """INSERT OR IGNORE INTO outbox(account,uid,mid,subject,body,stamp,due)
-            VALUES(?,?,?,?,?,?,0)""",
-            [(self.account, *row) for row in items],
+            SELECT ?,?,?,?,?,?,0 WHERE NOT EXISTS(SELECT 1 FROM mail_exchange
+            WHERE account=? AND email_message_id=? AND outgoing=1)""",
+            [(self.account, *row, self.account, row[1]) for row in items],
         )
         await self.db.execute(
             "INSERT OR REPLACE INTO mailbox VALUES(?,?)", (self.account, json.dumps(cursor))
         )
+        if items:
+            self.pending_delivery.set()
 
     async def deliver(self):
         async with self.lock:
             now = int(time())
             rows = await self.db.execute_fetchall(
                 """SELECT id,subject,body,stamp,mid,attempts FROM outbox
-                WHERE account=? AND done=0 AND due<=? AND attempts<3 ORDER BY due LIMIT 5""",
+                WHERE account=? AND done=0 AND due<=? AND attempts<3 ORDER BY due,id LIMIT 5""",
                 (self.account, now),
             )
             if not rows:
                 return
-            loc = await self.bot.storage.languages.get(None, self.owner, self.bot.settings.default)
-            t = partial(tr, loc)
             for row in rows:
                 alert = Alert(*row)
                 claim = await self.db.execute(
@@ -235,13 +328,22 @@ class DotMail(commands.Cog):
                     continue
                 try:
                     owner = self.bot.get_user(self.owner) or await self.bot.fetch_user(self.owner)
-                    card = alert.embed(self.cfg, t)
-                    view = Actions(self, t)
-                    if len(nc.utils.escape_markdown(alert.body)) > 1950:
+                    if getattr(owner, "id", self.owner) != self.owner or getattr(
+                        owner, "bot", False
+                    ):
+                        continue
+                    stamp = f"-# <t:{alert.stamp}:f>"
+                    text = f"{alert.body}\n{stamp}"
+                    mentions = nc.AllowedMentions.none()
+                    if len(alert.body) > 1950 or len(text.encode("utf-16-le")) > 4000:
                         with nc.File(BytesIO(alert.body.encode()), filename="message.txt") as file:
-                            msg = await owner.send(embed=card, view=view, file=file)
+                            msg = await owner.send(
+                                content=stamp, allowed_mentions=mentions, file=file
+                            )
                     else:
-                        msg = await owner.send(embed=card, view=view)
+                        msg = await owner.send(
+                            content=text, allowed_mentions=mentions, suppress_embeds=True
+                        )
                 except Exception:
                     continue
                 await self.db.execute(
@@ -287,25 +389,34 @@ class DotMail(commands.Cog):
                 card.colour = IDLE
                 await ix.response.edit_message(content=t("snoozed"), embed=card, view=None)
 
-    async def loop(self, operation, interval):
-        failures = 0
-        while True:
+    async def monitor(self):
+        while not self.stop.is_set():
             try:
-                await operation()
-                failures = 0
+                if await self.poll(watch=True):
+                    continue
             except Exception:
-                failures = min(failures + 1, 4)
-            await asyncio.sleep(interval * 2**failures)
+                logging.getLogger(__name__).warning("Dot inbox unavailable, retrying by polling")
+            await asyncio.sleep(self.cfg.poll_seconds)
+
+    async def deliveries(self):
+        while not self.stop.is_set():
+            self.pending_delivery.clear()
+            with suppress(Exception):
+                await self.deliver()
+            with suppress(TimeoutError):
+                await asyncio.wait_for(self.pending_delivery.wait(), timeout=10)
 
     @commands.Cog.listener()
     async def on_ready(self):
         if not self.tasks and not self.bot.stopping:
+            self.stop.clear()
             self.tasks = [
-                asyncio.create_task(self.loop(self.poll, 60)),
-                asyncio.create_task(self.loop(self.deliver, 10)),
+                asyncio.create_task(self.monitor()),
+                asyncio.create_task(self.deliveries()),
             ]
 
     async def shutdown(self):
+        self.stop.set()
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)

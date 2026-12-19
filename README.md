@@ -2,17 +2,17 @@
 
 🌐 **English** | [繁體中文](docs/README.zh-TW.md) | [日本語](docs/README.ja.md)
 
-**EchoBrain** is an MIT-licensed, self-hosted Discord bot built with Python and Nextcord 3.2.0. It combines a native-embed Discord music player (with DAVE end-to-end encrypted voice and FFmpeg Opus) with five opt-in Milestone 2 productivity modules: multi-provider AI channels & thread workspaces, Google Nano Banana image generation/editing, an owner-only SMTP/IMAP DM mail bridge, a private `#inbox` second brain with offline/ONNX `/recall`, and a read-only Orca dev bridge—backed by SQLite (schema v4), in-Discord persistent channel bindings, private interactive UI v2 panels, and trilingual i18n (`zh-TW`, `en-US`, `ja`).
+**EchoBrain** is an MIT-licensed, self-hosted Discord bot built with Python and Nextcord 3.2.0. It combines a native-embed Discord music player (with DAVE end-to-end encrypted voice and FFmpeg Opus) with five opt-in Milestone 2 productivity modules: multi-provider AI channels & thread workspaces, Google Nano Banana image generation/editing, an owner-only SMTP/IMAP DM mail bridge, a private `#inbox` second brain with offline/ONNX `/recall`, and a read-only Orca dev bridge—backed by SQLite (schema v5), in-Discord persistent channel bindings, private interactive UI v2 panels, and trilingual i18n (`zh-TW`, `en-US`, `ja`).
 
 ## Highlights
 
 - **Secure by Default**: All five Milestone 2 modules (`ai`, `image`, `dotmail`, `knowledge`, `dev_bridge`) are disabled (`false`) out of the box. Hardened Docker Compose runs as non-root (`10001:10001`) with a read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges`, and zero inbound ports.
-- **In-Discord Persistent Bindings (SQLite v4)**: Configure channel bindings directly via `/music`, `/ai`, `/inbox`, and `/orca` (`bind | unbind | status`) with conflict prevention across modules and interactive private settings panels (`dotmail` remains strictly owner DM-only via `/dotbind`).
+- **In-Discord Persistent Bindings (SQLite v5)**: Configure channel bindings directly via `/music`, `/ai`, `/inbox`, and `/orca` (`bind | unbind | status`) with conflict prevention across modules and interactive private settings panels (`dotmail` remains strictly owner DM-only via `/dotbind`).
 - **Private Interactive UI v2**: Ephemeral, user-bound panels for `/lang`, binding status controls, and paginated `/recall` cards with optional private AI discussion (`🧠`), plus updated emoji controls across music, AI, and mail cards.
 - **Native Discord Music Panel**: Interactive persistent embed controls for YouTube, Bilibili, and guild-isolated local audio over Nextcord 3.2.0's DAVE voice path.
 - **Multi-AI Workspaces & Bound Channels**: LiteLLM support for `OpenAI`, `Gemini`, `Claude`, `DeepSeek`, and `Ollama` in thread or owner DM `/workspace` sessions and shared `/ai bind` channels.
 - **Google Nano Banana Imaging**: `/image generate` and `/image edit` via `google-genai` with aspect-ratio selection and 10-minute interactive iteration controls.
-- **Owner DM Mail Bridge (`dotmail`)**: Explicit-consent SMTP/IMAP bridge in the owner's 1-on-1 DM with `/dot`, `dot:<text>`, `/dotbind`, and IMAP alert cards.
+- **Owner DM Mail Bridge (`dotmail`)** sends ordinary owner DMs to a fixed address and brings replies back as chat messages. Use `/dotbind` to pause or resume.
 - **Private Second Brain (`knowledge`)**: Private `#inbox` auto-indexing with paginated `/recall` powered by SQLite FTS5 + local sparse vectors, plus optional offline ONNX semantic embeddings.
 - **Trilingual i18n (`lang`)**: Full UI and slash-command localization in Traditional Chinese (`zh-TW`), English (`en-US`), and Japanese (`ja`).
 
@@ -94,16 +94,20 @@ Results are posted publicly in the guild channel (up to 4 images, max 8 MiB comb
 #### 5. Owner DM Mail Bridge (`dotmail`)
 Set `DOTMAIL_ENABLED=true`, `OWNER_DISCORD_ID`, `GPT_EMAIL`, `GPT_APP_PASSWORD` (app password), `DOT_TARGET_EMAIL`, `DOT_SUBJECT` (default `[Dot]`), `SMTP_HOST` (implicit TLS port 465), and `IMAP_HOST` (implicit TLS port 993).
 
-**Auto-forwarding is OFF by default.** Unlike guild modules, `dotmail` stays strictly restricted to `OWNER_DISCORD_ID` in a 1-on-1 DM with the bot:
+**When enabled, the first ordinary DM can send email immediately.** With `DOTMAIL_AUTO_BIND=true` (default), the first text or Reply from `OWNER_DISCORD_ID` in a one-to-one DM with the bot selects mail mode and sends that same message to `DOT_TARGET_EMAIL` if no mode has been chosen. Group DMs, servers, other users, bots, webhooks, forwards, system events, blank text and commands beginning with `/`, `／`, `!`, `！`, `.`, `?` or `？` are excluded. Only text is sent, without attachments.
 
-| Command / Trigger | Permissions | Usage |
-| --- | --- | --- |
-| `/dot` or `dot:<text>` | `OWNER_DISCORD_ID` (DM only) | Send a one-off email (1–4000 chars). The `dot:` prefix is reserved and never forwarded to AI even when mail is disabled. |
-| `/dotbind` | `OWNER_DISCORD_ID` (DM only) | View status card and confirm within 90 seconds (`📌` / `🔓`) to bind or unbind DM auto-forwarding. |
+| Owner DM control | Effect |
+| --- | --- |
+| `/dotbind` | Check the target and pause (🔓) even before the first message. Start or resume with 📌. Confirm within 90 seconds. Set `DOTMAIL_AUTO_BIND=false` to require manual binding. |
+| `/dot` or `dot:<text>` | Send once (1–4000 characters) even when paused or using AI. The reserved `dot:` prefix never goes to AI. |
+| `/workspace` | Switch directly to AI if enabled. Archiving leaves forwarding paused. Use `/dotbind` to switch back to mail. |
 
-- When bound, DM AI is paused and plain text/reply messages are forwarded automatically (ignoring attachments, blanks, bots, webhooks, system events, and command prefixes `/`, `／`, `!`, `.`, `?`). Binding persists in SQLite; it resets and requires re-confirmation if `dotmail` is disabled or `OWNER_DISCORD_ID`, `GPT_EMAIL`, `DOT_TARGET_EMAIL`, `SMTP_HOST`, `IMAP_HOST`, or `DOT_SUBJECT` changes (rotating `GPT_APP_PASSWORD` alone does **not** invalidate an existing binding).
-- Outbound SMTP is never auto-retried on ambiguous errors—check your Sent folder before resending.
-- Inbound IMAP polls `INBOX` read-only every 60 seconds (up to 20 matching messages < 1 MiB per batch) for emails from `DOT_TARGET_EMAIL` whose subject starts with `DOT_SUBJECT` (optional `Re:`). Alert cards show relative timestamps and `✉️` **Quick Reply** (always sends to `DOT_TARGET_EMAIL`, ignoring `Reply-To`), `✅` **Mark Done**, and `⏰` **Snooze 15m** buttons, with up to 3 total DM delivery attempts (including the initial send).
+SQLite remembers pauses and mode choices across restarts. Pausing affects outbound forwarding only. Disabling the module or changing the owner, address, target, SMTP/IMAP host or subject prefix revokes an active mail binding. Resume via `/dotbind`. Rotating just the app password preserves it.
+
+- **Sending** shows 📨, then ✅ or ⚠️ where reactions are permitted. Only failures add a status message. Check Sent before retrying an uncertain delivery. SMTP is never automatically retried.
+- **Reply** to a specific bridged message to reuse its subject and valid Message-ID, even after newer mail or a long pause. An unknown Reply starts a new thread. Plain messages continue the last successful exchange for up to 24 hours of inactivity. Every email goes to the fixed target, ignoring `Reply-To`.
+- **Receiving** checks the exact `From` address against `DOT_TARGET_EMAIL` and requires the `DOT_SUBJECT` prefix (after any `Re:`). `DOT_SUBJECT_OPTIONAL=true` removes only the prefix check. Mail goes only to the owner's DM as text with a timestamp and no mention notifications. Bodies over 1950 characters arrive as a replyable `.txt` attachment. Older alert buttons still work.
+- **IMAP** reads the backlog in batches of 20 messages under 1 MiB from read-only `INBOX`, then waits for IDLE notifications on Python 3.12–3.13. It reconnects on changes or after four minutes. Unsupported or failed IDLE falls back to polling every `DOTMAIL_POLL_SECONDS` (default 20) and retries IDLE on reconnect. Persistent UID and Message-ID checks prevent duplicates. Failed DM deliveries get up to three attempts total.
 
 #### 6. Private Second Brain (`knowledge`)
 Set `ENABLE_KNOWLEDGE=true`. You may optionally pre-seed `INBOX_GUILD_ID` and `INBOX_CHANNEL_ID` (provide both or neither), or bind a private channel directly in Discord via `/inbox bind`.
@@ -214,13 +218,16 @@ See [`.env.example`](.env.example) for the complete template. Environment variab
 | --- | --- | --- |
 | `DISCORD_TOKEN` | *(required)* | Discord bot token. |
 | `DEFAULT_LOCALE` | `zh-TW` | Fallback locale (`zh-TW`, `en-US`, `ja`). |
-| `DATA_DIR` | `data` | Directory for `echobrain.sqlite3` (auto-migrates to schema v4). |
+| `DATA_DIR` | `data` | Directory for `echobrain.sqlite3` (auto-migrates to schema v5). |
 | `MEDIA_DIR` | `media` | Root directory for per-guild local audio (`MEDIA_DIR/<GUILD_ID>/`). |
 | `OWNER_DISCORD_ID` | *(empty)* | Numeric Discord user ID of the bot owner (required for `dotmail`, `dev_bridge`, `/orca`, and DM `/workspace`). |
 | `ENABLE_AI` | `false` | Enables `/ai` channel bindings, `/workspace`, ✨ AI Mood, and `/recall` 🧠 Discuss. |
 | `AI_MODEL` | *(empty; `.env.example` sets `Ollama`)* | Required when `ENABLE_AI=true` (app & Compose default to empty and refuse startup if unset). Choose `OpenAI`, `Gemini`, `Claude`, `DeepSeek`, or `Ollama`. |
 | `ENABLE_IMAGE` | `false` | Enables `/image generate` and `/image edit` (requires `GEMINI_API_KEY` and `IMAGE_MODEL`). |
 | `DOTMAIL_ENABLED` | `false` | Enables owner DM SMTP/IMAP mail bridge (`GPT_EMAIL`, `GPT_APP_PASSWORD`, `DOT_TARGET_EMAIL`, `DOT_SUBJECT`, `SMTP_HOST`, `IMAP_HOST`). |
+| `DOTMAIL_AUTO_BIND` | `true` | Automatically start forwarding an unconfigured owner DM when mail is enabled. |
+| `DOT_SUBJECT_OPTIONAL` | `false` | Allow any subject from the exact target address. |
+| `DOTMAIL_POLL_SECONDS` | `20` | IMAP fallback interval in seconds (1–3600). |
 | `ENABLE_KNOWLEDGE` | `false` | Enables `/inbox` bindings and `/recall` (`INBOX_GUILD_ID` + `INBOX_CHANNEL_ID` optional pair; optional `KNOWLEDGE_EMBEDDING_DIR`). |
 | `DEV_BRIDGE_ENABLED` | `false` | Must be `true` to enable `/orca` and `/dev` (requires `OWNER_DISCORD_ID`, `DEV_WORKSPACE`; optional `ORCA_CLI_COMMAND`). |
 
@@ -228,7 +235,7 @@ See [`.env.example`](.env.example) for the complete template. Environment variab
 
 ## Offline Tests & Packaging
 
-The test suite contains **167 offline tests** covering core music, SQLite v1–v4 migrations, Milestone 2 integrations, persistent channel bindings, and UI v2 panels. Tests use synthetic audio and mocked Discord/CDN responses with `pytest-socket` restricting network calls to loopback/local sockets:
+The test suite contains **191 offline tests** covering core music, SQLite v1–v5 migrations, Milestone 2 integrations, persistent channel bindings, and UI v2 panels. Tests use synthetic audio and mocked Discord/CDN responses with `pytest-socket` restricting network calls to loopback/local sockets:
 
 ```sh
 python -m pytest -q
@@ -248,7 +255,7 @@ python -m pip wheel --no-deps . -w dist
 - **Single Instance**: Run only one instance per database and mailbox (especially with `dotmail` enabled).
 - **Ollama in Docker**: Inside a container, `127.0.0.1` refers to the container itself—point `OLLAMA_URL` to your host or Docker network address.
 - **Tmpfs Sizing & Network**: `compose.yaml` mounts a 256 MiB `/tmp` tmpfs; enlarge it if serving many guilds simultaneously. No inbound ports are required, but outbound Discord HTTPS, Gateway, Voice UDP, and configured platform/AI/mail endpoints must be allowed.
-- **Upgrading to Schema v4**: Stop and back up SQLite first, ensure Python's SQLite supports FTS5, and let startup automatically migrate `echobrain.sqlite3` to `user_version = 4` (existing languages, playlists, workspaces, and optional env inbox IDs are preserved). Re-run `/workspace` in the owner DM if upgrading from v0.1.
+- **Upgrading to Schema v5**: Stop and back up SQLite first, ensure Python's SQLite supports FTS5, and let startup automatically migrate `echobrain.sqlite3` to `user_version = 5` (existing languages, playlists, workspaces, and optional env inbox IDs are preserved). Re-run `/workspace` in the owner DM if upgrading from v0.1.
 - **Platform Restrictions**: YouTube/Bilibili login gates, age/region locks, DRM, or upstream format changes can block streaming; fall back to local audio or `--demo` for verification.
 
 ---

@@ -78,11 +78,7 @@ async def application(settings: Settings):
         bot = EchoBrain(settings, store)
         try:
             mail = bot.get_cog("DotMail")
-            await store.db.execute(
-                """DELETE FROM dm_route WHERE owner IS NOT ? OR
-                (mode='mail' AND account IS NOT ?)""",
-                (settings.owner_id, mail.identity if mail else None),
-            )
+            await store.direct.configure(settings.owner_id, mail)
             yield bot
         finally:
             bot.stopping = True

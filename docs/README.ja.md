@@ -2,17 +2,17 @@
 
 🌐 [English](../README.md) | [繁體中文](README.zh-TW.md) | **日本語**
 
-**EchoBrain** は、Python と Nextcord 3.2.0 で構築された MIT ライセンスのセルフホスト型 Discord ボットです。ネイティブ Embed パネルを備えた音楽再生機能（DAVE エンドツーエンド暗号化音声 + FFmpeg Opus）を核とし、5 つのオプトイン型 Milestone 2 モジュール（マルチ AI チャンネル／スレッドワークスペース、Google Nano Banana 画像生成・編集、オーナー専用 SMTP/IMAP DM メールブリッジ、プライベート `#inbox` セカンドブレイン＋`/recall`、読み取り専用 Orca 開発ブリッジ）を搭載しています。SQLite（スキーマ v4）、Discord コマンド内の永続チャンネルバインド、プライベート対話型 UI v2 パネル、および英語・繁體中文・日本語の 3 言語に対応しています。
+**EchoBrain** は、Python と Nextcord 3.2.0 で構築された MIT ライセンスのセルフホスト型 Discord ボットです。ネイティブ Embed パネルを備えた音楽再生機能（DAVE エンドツーエンド暗号化音声 + FFmpeg Opus）を核とし、5 つのオプトイン型 Milestone 2 モジュール（マルチ AI チャンネル／スレッドワークスペース、Google Nano Banana 画像生成・編集、オーナー専用 SMTP/IMAP DM メールブリッジ、プライベート `#inbox` セカンドブレイン＋`/recall`、読み取り専用 Orca 開発ブリッジ）を搭載しています。SQLite（スキーマ v5）、Discord コマンド内の永続チャンネルバインド、プライベート対話型 UI v2 パネル、および英語・繁體中文・日本語の 3 言語に対応しています。
 
 ## 主な特徴
 
 - **セキュア・バイ・デフォルト**：5 つの Milestone 2 モジュール（`ai`、`image`、`dotmail`、`knowledge`、`dev_bridge`）はすべて初期状態で無効（`false`）。Docker Compose は非 root（`10001:10001`）、読み取り専用ルート FS、`cap_drop: [ALL]`、`no-new-privileges`、インバウンドポート不要で動作します。
-- **Discord 内での永続チャンネルバインド（SQLite v4）**：`/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）でチャンネルバインドを直接管理。モジュール間の競合を自動防止し、プライベート設定パネルを提供します（`dotmail` はオーナー DM 専用の `/dotbind` のままです）。
+- **Discord 内での永続チャンネルバインド（SQLite v5）**：`/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）でチャンネルバインドを直接管理。モジュール間の競合を自動防止し、プライベート設定パネルを提供します（`dotmail` はオーナー DM 専用の `/dotbind` のままです）。
 - **プライベート対話型 UI v2**：`/lang`、各種バインド状態パネル、ページネーション対応 `/recall` カード（任意で `🧠` プライベート AI 質問に対応）をユーザー固有のプライベートパネルとして提供し、音楽・AI・メールカードの操作も刷新しています。
 - **ネイティブ Discord 音楽パネル**：YouTube、Bilibili、サーバーごとに隔離されたローカル音声を Nextcord 3.2.0 の DAVE 音声経路で再生。
 - **マルチ AI ワークスペース＆バインドチャンネル**：LiteLLM 経由で `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` に対応。スレッド／オーナー DM の `/workspace` と共有 `/ai bind` チャンネルの両方をサポート。
 - **Google Nano Banana 画像生成**：`google-genai` を用いた `/image generate`・`/image edit` を提供。アスペクト比指定と 10 分間の対話的な再生成・編集に対応。
-- **オーナー DM メールブリッジ（`dotmail`）**：明示的同意に基づく SMTP/IMAP 双方向ブリッジ。`/dot`、`dot:<本文>`、`/dotbind`、IMAP アラートカードを搭載。
+- **オーナー DM メールブリッジ（`dotmail`）** は通常の DM を固定アドレスへ送り、返信をチャットで届けます。`/dotbind` で停止・再開できます。
 - **プライベート・セカンドブレイン（`knowledge`）**：プライベート `#inbox` を自動インデックス化し、SQLite FTS5 + ローカル疎ベクトル（任意でローカル ONNX 埋め込み）によるページネーション付き `/recall` 検索を実現。
 - **3 言語 i18n（`lang`）**：コマンド名・オプション・UI を `zh-TW`、`en-US`、`ja` に完全対応。
 
@@ -94,16 +94,20 @@ Nextcord 3.2.0 の DAVE 音声経路と FFmpeg Opus を使用します。プレ�
 #### 5. オーナー DM メールブリッジ（`dotmail`）
 `DOTMAIL_ENABLED=true`、`OWNER_DISCORD_ID`、`GPT_EMAIL`、`GPT_APP_PASSWORD`（アプリパスワード）、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`（既定 `[Dot]`）、`SMTP_HOST`（暗黙的 TLS 465）、`IMAP_HOST`（暗黙的 TLS 993）を設定します。
 
-**既定では自動転送されません。** サーバー用モジュールとは異なり、`dotmail` は `OWNER_DISCORD_ID` とボットの 1 対 1 DM に厳格限定されます。
+**モジュールを有効にすると、最初の通常メッセージからメールが送信されます。** `DOTMAIL_AUTO_BIND=true`（既定）でモードが未設定の場合、`OWNER_DISCORD_ID` とボットの 1 対 1 の DM で最初のテキストまたは返信を送ると、メールモードに切り替わり、そのメッセージが `DOT_TARGET_EMAIL` に届きます。グループ DM、サーバー、他のユーザー、ボット、Webhook、転送メッセージ、システム通知、空白および `/`・`／`・`!`・`！`・`.`・`?`・`？` で始まるコマンドは対象外です。添付を除きテキストのみ送ります。
 
-| コマンド / 入力 | 必要権限 | 概要 |
-| --- | --- | --- |
-| `/dot` または `dot:<本文>` | `OWNER_DISCORD_ID`（DM 限定） | 単発メール送信（1〜4000 文字）。`dot:` プレフィックスは予約されており、メール無効時でも AI へ転送されません。 |
-| `/dotbind` | `OWNER_DISCORD_ID`（DM 限定） | 状態カードを確認し、90 秒以内の `📌`／`🔓` ボタン操作で DM 自動転送を有効化／解除。 |
+| オーナー DM での操作 | 動作 |
+| --- | --- |
+| `/dotbind` | 宛先の確認と一時停止（🔓）、開始・再開（📌）ができます。最初の送信前でも停止できます。90 秒以内に確定してください。手動で開始するには `DOTMAIL_AUTO_BIND=false` にします。 |
+| `/dot` または `dot:<本文>` | 停止中や AI 利用中も 1 件だけ送信できます（1〜4000 文字）。予約済みの `dot:` は AI に送られません。 |
+| `/workspace` | AI が有効なら直接 AI に切り替えます。アーカイブ後も転送は停止したままです。`/dotbind` でメールに戻せます。 |
 
-- バインド中は DM AI が一時停止し、通常のテキストと返信が指定アドレスへ自動送信されます（添付ファイル、空メッセージ、ボット、Webhook、システムイベント、`/`・`／`・`!`・`.`・`?` 始まりのコマンド文は除外）。バインド状態は SQLite に保存され、`dotmail` 無効化や `OWNER_DISCORD_ID`・`GPT_EMAIL`・`DOT_TARGET_EMAIL`・`SMTP_HOST`・`IMAP_HOST`・`DOT_SUBJECT` 変更後の再起動時は再確認が必要です（**`GPT_APP_PASSWORD` のみ変更しても既存の `/dotbind` バインドは無効化されません**）。
-- SMTP 送信結果が不明な場合、自動再送は行いません。再送前に送信済みトレイを確認してください。
-- 60 秒ごとに `INBOX` を読み取り専用ポーリングし（1 バッチ最大 20 通、1 MiB 未満）、`DOT_TARGET_EMAIL` かつ件名が `DOT_SUBJECT`（`Re:` 可）で始まるメールを DM カードとして通知します。カードには相対時刻と `✉️` **クイック返信**（`Reply-To` を無視し設定アドレス固定送信）、`✅` **完了**、`⏰` **15 分後にスヌーズ**があり、DM 配送は初回送信を含め合計最大 3 回試行します。
+停止状態とモードは SQLite に保存され、再起動後も維持されます。一時停止の対象は自動送信のみです。モジュールの無効化やオーナー、送信元、宛先、SMTP／IMAP ホスト、件名プレフィックスの変更で転送の設定は解除されます。`/dotbind` で再開してください。アプリパスワードのみの変更は転送に影響しません。
+
+- **送信状態**は権限があれば 📨 から ✅ または ⚠️ に変わり、失敗時のみテキストで通知します。SMTP は自動再送しません。結果が不明な場合は送信済みフォルダーを確認してください。
+- **Discord の返信**で対象のメッセージを指定すると、新着や経過時間に関係なく、そのメールの件名と有効な Message-ID を使います。対応が不明な返信は新規スレッドになります。指定がない場合は最後に成功したやり取りから 24 時間以内なら同じスレッドを続けます。`Reply-To` は無視し、常に固定の宛先に送信します。
+- **受信**には `From` と `DOT_TARGET_EMAIL` の完全一致、および `Re:` を除いた件名の先頭に `DOT_SUBJECT` が必要です。`DOT_SUBJECT_OPTIONAL=true` で件名の条件だけを解除できます。本文と小さな時刻表示をオーナーの DM のみに届け、メンション通知は無効にします。1950 文字を超える場合は返信可能な `.txt` 添付になります。以前の通知カードのボタンも引き続き使えます。
+- **IMAP** は起動時に `INBOX` を読み取り専用で確認し、1 MiB 未満のメールを 20 件ずつ取得します。Python 3.12〜3.13 で IDLE を利用し、変更通知または 4 分の経過で再接続します。非対応または障害時は `DOTMAIL_POLL_SECONDS` 秒間隔（既定 20 秒）のポーリングに切り替え、再接続時に IDLE を再試行します。UID と Message-ID を保存して重複を防ぎます。DM 配信は初回を含め最大 3 回試行します。
 
 #### 6. プライベート・セカンドブレイン（`knowledge`）
 `ENABLE_KNOWLEDGE=true` を設定します。`.env` で `INBOX_GUILD_ID` と `INBOX_CHANNEL_ID` を事前指定（両方指定または両方省略）するか、Discord のプライベートチャンネルで直接 `/inbox bind` を実行します。
@@ -214,13 +218,16 @@ python -m echobrain
 | --- | --- | --- |
 | `DISCORD_TOKEN` | *（必須）* | Discord ボットトークン。 |
 | `DEFAULT_LOCALE` | `zh-TW` | 既定ロケール（`zh-TW`、`en-US`、`ja`）。 |
-| `DATA_DIR` | `data` | `echobrain.sqlite3` の保存先（初回起動時にスキーマ v4 へ自動マイグレーション）。 |
+| `DATA_DIR` | `data` | `echobrain.sqlite3` の保存先（初回起動時にスキーマ v5 へ自動マイグレーション）。 |
 | `MEDIA_DIR` | `media` | サーバー別ローカル音声のルートディレクトリ（`MEDIA_DIR/<GUILD_ID>/`）。 |
 | `OWNER_DISCORD_ID` | *（空）* | ボットオーナーの Discord 数値 ID（`dotmail`、`dev_bridge`、`/orca`、DM `/workspace` で必須）。 |
 | `ENABLE_AI` | `false` | `/ai` バインド、`/workspace`、✨ AI ムード選曲、`/recall` 🧠 質問を有効化。 |
 | `AI_MODEL` | *（空；`.env.example` のサンプル値は `Ollama`）* | `ENABLE_AI=true` 時は必須（アプリ本体と Compose の既定は空で、未指定のまま起動すると拒否されます）。`OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama` から選択。 |
 | `ENABLE_IMAGE` | `false` | `/image generate`・`/image edit` を有効化（`GEMINI_API_KEY`、`IMAGE_MODEL` 必須）。 |
 | `DOTMAIL_ENABLED` | `false` | オーナー DM SMTP/IMAP メールブリッジを有効化（`GPT_EMAIL`、`GPT_APP_PASSWORD`、`DOT_TARGET_EMAIL`、`DOT_SUBJECT`、`SMTP_HOST`、`IMAP_HOST`）。 |
+| `DOTMAIL_AUTO_BIND` | `true` | 有効時に未設定のオーナー DM で自動転送を開始。 |
+| `DOT_SUBJECT_OPTIONAL` | `false` | 固定の送信元から任意の件名を許可。 |
+| `DOTMAIL_POLL_SECONDS` | `20` | IMAP の代替ポーリング間隔（1〜3600 秒）。 |
 | `ENABLE_KNOWLEDGE` | `false` | `/inbox` バインドと `/recall` を有効化（`INBOX_GUILD_ID`＋`INBOX_CHANNEL_ID` は任意の組、`KNOWLEDGE_EMBEDDING_DIR` 任意）。 |
 | `DEV_BRIDGE_ENABLED` | `false` | `/orca` と `/dev` を有効化するには `true` を指定（`OWNER_DISCORD_ID`、`DEV_WORKSPACE` 必須、`ORCA_CLI_COMMAND` 任意）。 |
 
@@ -228,7 +235,7 @@ python -m echobrain
 
 ## オフラインテストとパッケージング
 
-テストスイートは **167 件のオフラインテスト**で構成され、コア音楽・SQLite v1〜v4 マイグレーション・Milestone 2 連携・永続チャンネルバインド・UI v2 パネルを検証します。合成音声とモック化された Discord / CDN 応答を使用し、`pytest-socket` でループバックおよびローカルソケット以外の通信を遮断して実行されます。
+テストスイートは **191 件のオフラインテスト**で構成され、コア音楽・SQLite v1〜v5 マイグレーション・Milestone 2 連携・永続チャンネルバインド・UI v2 パネルを検証します。合成音声とモック化された Discord / CDN 応答を使用し、`pytest-socket` でループバックおよびローカルソケット以外の通信を遮断して実行されます。
 
 ```sh
 python -m pytest -q
@@ -248,7 +255,7 @@ python -m pip wheel --no-deps . -w dist
 - **単一インスタンス運用**：同一データベース・メールボックスに対して複数インスタンスを同時起動しないでください（特に `dotmail` 有効時）。
 - **Docker 内の Ollama**：コンテナ内の `127.0.0.1` はコンテナ自身を指します。ホストや Docker ネットワーク側のアドレスを `OLLAMA_URL` に指定してください。
 - **tmpfs 容量とアウトバウンド通信**：`compose.yaml` は 256 MiB の `/tmp` tmpfs を使用します。複数サーバー同時再生時は容量を拡張してください。インバウンドポートは不要ですが、Discord HTTPS・Gateway・音声 UDP および利用するプラットフォーム／AI／メールサーバーへのアウトバウンド通信を許可する必要があります。
-- **スキーマ v4 へのアップグレード**：事前に停止・バックアップを行い、Python の SQLite が FTS5 に対応しているか確認してください。初回起動時に自動で `user_version = 4` へマイグレーションされます（既存の言語・プレイリスト・ワークスペース・環境変数の受信箱設定は保持されます）。v0.1 からの移行時はオーナー DM で `/workspace` を再実行してください。
+- **スキーマ v5 へのアップグレード**：事前に停止・バックアップを行い、Python の SQLite が FTS5 に対応しているか確認してください。初回起動時に自動で `user_version = 5` へマイグレーションされます（既存の言語・プレイリスト・ワークスペース・環境変数の受信箱設定は保持されます）。v0.1 からの移行時はオーナー DM で `/workspace` を再実行してください。
 - **外部プラットフォーム制限**：YouTube / Bilibili のログイン要求、年齢・地域制限、DRM、仕様変更により再生できない場合があります。動作確認にはローカル音声または `--demo` を利用してください。
 
 ---

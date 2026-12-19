@@ -241,8 +241,9 @@ class AI(commands.Cog):
             try:
                 if self.bindings.get(key[0], "ai", key[1]):
                     return await ix.edit_original_message(content=t("shared_active"))
-                if not key[0] and (await self.direct.get(ix.user.id))[0] == "mail":
-                    return await ix.edit_original_message(content=t("unbind_first"))
+                if not key[0] and (await self.direct.get(ix.user.id))[0] != "ai":
+                    # If pinning the workspace fails, leave forwarding paused.
+                    await self.direct.set(ix, "off")
                 ws = await self.workspace_for(key) or Workspace(
                     ix.user.id, self.bot.settings.model, "", None, False
                 )

@@ -28,6 +28,10 @@ def enabled(name):
         return os.getenv("DEV_BRIDGE_ENABLED", "").lower() == "true"
     legacy = "ENABLE_" + name.upper()
     flag = os.getenv(name.upper() + "_ENABLED", os.getenv(legacy, "false"))
+    return boolean(flag)
+
+
+def boolean(flag):
     if flag.lower() not in ("1", "true", "yes", "0", "false", "no", ""):
         raise ValueError("Invalid feature flag")
     return flag.lower() in ("1", "true", "yes")
@@ -41,6 +45,9 @@ class MailSettings:
     smtp: str = "smtp.gmail.com"
     imap: str = "imap.gmail.com"
     subject: str = "[Dot]"
+    auto_bind: bool = True
+    subject_optional: bool = False
+    poll_seconds: int = 20
 
     def __post_init__(self):
         if (
@@ -55,6 +62,7 @@ class MailSettings:
             or not self.subject.isascii()
             or not self.subject.isprintable()
             or len(self.subject) > 60
+            or not 1 <= self.poll_seconds <= 3600
         ):
             raise ValueError("Invalid mail configuration")
 
@@ -128,6 +136,9 @@ class Settings:
                 os.getenv("SMTP_HOST", "smtp.gmail.com"),
                 os.getenv("IMAP_HOST", "imap.gmail.com"),
                 os.getenv("DOT_SUBJECT", "[Dot]"),
+                auto_bind=boolean(os.getenv("DOTMAIL_AUTO_BIND", "true")),
+                subject_optional=boolean(os.getenv("DOT_SUBJECT_OPTIONAL", "false")),
+                poll_seconds=int(os.getenv("DOTMAIL_POLL_SECONDS", "20")),
             )
         return cls(
             Path(os.getenv("DATA_DIR", "data")).absolute(),
