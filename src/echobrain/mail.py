@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from email.parser import BytesParser
 from email.utils import formatdate, make_msgid
 from html.parser import HTMLParser
+from io import BufferedReader
 from time import monotonic, time
 
 
@@ -184,7 +185,7 @@ class Inbox:
             return True  # A change arrived while fetching the last batch.
         sock = box.socket()
         box.send(b"EB1 IDLE\r\n")
-        changed = self.idle_response(b"+")
+        changed = self.idle_response(b"+") or self.buffered_notification(sock)
         deadline = monotonic() + duration
         while not changed and not self.stop.is_set():
             left = deadline - monotonic()
@@ -193,6 +194,22 @@ class Inbox:
         box.send(b"DONE\r\n")
         self.idle_response(b"EB1 OK")
         return True
+
+    def buffered_notification(self, sock):
+        # IMAP4.readline can read past the continuation into its Python buffer,
+        # invisible to both TLS pending() and select(). Probe once without
+        # consuming a partial line or making a timed-out makefile unusable.
+        reader = getattr(self.box, "file", None)
+        if not isinstance(reader, BufferedReader):
+            return False
+        timeout = sock.gettimeout()
+        try:
+            sock.settimeout(0)
+            return bool(reader.peek(1))
+        except (BlockingIOError, ssl.SSLWantReadError, ssl.SSLWantWriteError):
+            return False
+        finally:
+            sock.settimeout(timeout)
 
     def idle_response(self, expected):
         """Bound each handshake even if the server streams unsolicited updates."""

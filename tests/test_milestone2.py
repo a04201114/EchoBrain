@@ -104,7 +104,7 @@ async def test_migration_and_all_commands(cfg):
         )
         db.execute("INSERT INTO languages VALUES('user',7,'ja')")
     async with application(cfg) as bot:
-        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(5,)]
+        assert (await bot.storage.db.execute_fetchall("PRAGMA user_version")) == [(6,)]
         assert await bot.storage.languages.get(None, 7) == "ja"
         assert bot.intents.message_content and bot.intents.dm_messages
 

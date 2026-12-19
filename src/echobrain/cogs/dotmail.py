@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import sqlite3
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -22,6 +23,7 @@ from ..ui.forms import Form, button, direct, is_owner
 from ..ui.theme import DONE, ERROR, IDLE, INFO, SUCCESS, WARN, display
 
 COLORS = {"urgent": ERROR, "normal": WARN, "info": INFO, "done": DONE}
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -106,13 +108,17 @@ class DotMail(commands.Cog):
         self.send_lock = asyncio.Lock()
         self.stop = Event()
         self.pending_delivery = asyncio.Event()
+        self.unwritten_receipt = None
 
     async def reply_target(self, reference):
         if reference is not None:
             rows = await self.db.execute_fetchall(
                 """SELECT subject,email_message_id FROM mail_exchange
-                WHERE account=? AND discord_message_id=?""",
-                (self.account, reference),
+                WHERE account=? AND discord_message_id=?
+                UNION ALL
+                SELECT o.subject,o.mid FROM mail_receipt r JOIN outbox o ON o.id=r.outbox_id
+                WHERE o.account=? AND r.message=? LIMIT 1""",
+                (self.account, reference, self.account, reference),
             )
         else:
             now = int(time())
@@ -127,26 +133,37 @@ class DotMail(commands.Cog):
     async def transmit(self, event, body, reply=None, *, reference=None):
         if not body.strip() or len(body) > 4000:
             return "invalid"
-        claim = await self.db.execute(
-            "INSERT OR IGNORE INTO sent VALUES(?,?)", (self.account, event)
-        )
-        if not claim.rowcount:
-            return "duplicate"
+        # Enter the FIFO before any I/O so a Reply cannot overtake its parent.
         async with self.send_lock:
+            claim = await self.db.execute(
+                "INSERT OR IGNORE INTO sent VALUES(?,?)", (self.account, event)
+            )
+            if not claim.rowcount:
+                return "duplicate"
+            # The SMTP worker cannot be cancelled once started. Keep its place
+            # until the result and the new reply target have been recorded.
+            sending = asyncio.create_task(self.send_and_record(event, body, reply, reference))
             try:
-                target = reply or await self.reply_target(reference)
-                subject, mid = await asyncio.to_thread(mail.send, self.cfg, body, target)
-            except Exception:
-                return "uncertain"
-            try:
-                await self.db.execute(
-                    "INSERT INTO mail_exchange VALUES(?,?,?,?,?,1)",
-                    (self.account, event, subject, mid, int(time())),
-                )
-            except Exception:
-                # SMTP already accepted the message. Never encourage a second send.
-                logging.getLogger(__name__).error("Could not save Dot reply target")
-            return "sent"
+                return await asyncio.shield(sending)
+            except asyncio.CancelledError:
+                await sending
+                raise
+
+    async def send_and_record(self, event, body, reply, reference):
+        try:
+            target = reply or await self.reply_target(reference)
+            subject, mid = await asyncio.to_thread(mail.send, self.cfg, body, target)
+        except Exception:
+            return "uncertain"
+        try:
+            await self.db.execute(
+                "INSERT INTO mail_exchange VALUES(?,?,?,?,?,1)",
+                (self.account, event, subject, mid, int(time())),
+            )
+        except Exception:
+            # SMTP already accepted the message. Never encourage a second send.
+            logger.error("Could not save Dot reply target")
+        return "sent"
 
     @direct("dot")
     @managed
@@ -222,6 +239,11 @@ class DotMail(commands.Cog):
                             embed=nc.Embed(description=view.t("dm_paused"), colour=IDLE), view=None
                         )
 
+    async def pending_reaction(self, msg):
+        with suppress(Exception):
+            async with asyncio.timeout(5):
+                await msg.add_reaction("📨")
+
     @commands.Cog.listener()
     @managed
     async def on_message(self, msg):
@@ -246,12 +268,12 @@ class DotMail(commands.Cog):
                 ref, "guild_id", None
             ):
                 reference = getattr(ref, "message_id", None) or 0
-        if not explicit:
-            with suppress(Exception):
-                await msg.add_reaction("📨")
-        result = await self.transmit(
-            msg.id, text[4:].strip() if explicit else text, reference=reference
-        )
+        async with asyncio.TaskGroup() as tasks:
+            if not explicit:
+                tasks.create_task(self.pending_reaction(msg))
+            result = await self.transmit(
+                msg.id, text[4:].strip() if explicit else text, reference=reference
+            )
         if not explicit:
             with suppress(Exception):
                 await msg.remove_reaction("📨", self.bot.user)
@@ -307,12 +329,48 @@ class DotMail(commands.Cog):
         if items:
             self.pending_delivery.set()
 
+    async def save_receipt(self):
+        # No further deliveries while we have an acknowledged DM only in memory.
+        if self.unwritten_receipt is not None:
+            try:
+                await self.db.execute(
+                    """INSERT INTO mail_receipt(outbox_id,message,delivered_at)
+                    VALUES(?,?,?) ON CONFLICT(outbox_id) DO NOTHING""",
+                    self.unwritten_receipt,
+                )
+            except sqlite3.Error:
+                logger.error("Dot delivery receipt not yet durable, pausing DM deliveries")
+                return False
+            self.unwritten_receipt = None
+        return True
+
+    async def apply_receipt(self, alert_id, message):
+        try:
+            # The trigger writes the mapping and deletes the journal entry atomically.
+            await self.db.execute(
+                "UPDATE outbox SET message=?,due=NULL WHERE id=? AND account=?",
+                (message, alert_id, self.account),
+            )
+        except sqlite3.Error:
+            logger.warning("Dot DM delivered, retrying the receipt update only")
+
     async def deliver(self):
         async with self.lock:
+            if not await self.save_receipt():
+                return
+            pending = await self.db.execute_fetchall(
+                """SELECT r.outbox_id,r.message FROM mail_receipt r
+                JOIN outbox o ON o.id=r.outbox_id WHERE o.account=?""",
+                (self.account,),
+            )
+            for alert_id, message in pending:
+                await self.apply_receipt(alert_id, message)
             now = int(time())
             rows = await self.db.execute_fetchall(
                 """SELECT id,subject,body,stamp,mid,attempts FROM outbox
-                WHERE account=? AND done=0 AND due<=? AND attempts<3 ORDER BY due,id LIMIT 5""",
+                WHERE account=? AND done=0 AND due<=? AND attempts<3
+                AND NOT EXISTS(SELECT 1 FROM mail_receipt WHERE outbox_id=outbox.id)
+                ORDER BY due,id LIMIT 5""",
                 (self.account, now),
             )
             if not rows:
@@ -346,9 +404,10 @@ class DotMail(commands.Cog):
                         )
                 except Exception:
                     continue
-                await self.db.execute(
-                    "UPDATE outbox SET message=?,due=NULL WHERE id=?", (msg.id, alert.id)
-                )
+                self.unwritten_receipt = (alert.id, msg.id, int(time()))
+                if not await self.save_receipt():
+                    return
+                await self.apply_receipt(alert.id, msg.id)
 
     @managed
     async def action(self, action, ix, text=None, *, mid=None):
@@ -395,14 +454,16 @@ class DotMail(commands.Cog):
                 if await self.poll(watch=True):
                     continue
             except Exception:
-                logging.getLogger(__name__).warning("Dot inbox unavailable, retrying by polling")
+                logger.warning("Dot inbox unavailable, retrying by polling")
             await asyncio.sleep(self.cfg.poll_seconds)
 
     async def deliveries(self):
         while not self.stop.is_set():
             self.pending_delivery.clear()
-            with suppress(Exception):
+            try:
                 await self.deliver()
+            except Exception:
+                logger.warning("Dot delivery processing failed, retrying on next check")
             with suppress(TimeoutError):
                 await asyncio.wait_for(self.pending_delivery.wait(), timeout=10)
 
@@ -421,3 +482,4 @@ class DotMail(commands.Cog):
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         self.tasks.clear()
+        await self.save_receipt()

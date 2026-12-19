@@ -2,12 +2,12 @@
 
 🌐 [English](../README.md) | **繁體中文** | [日本語](README.ja.md)
 
-**EchoBrain** 是一款以 MIT 授權、採 Python 與 Nextcord 3.2.0 打造的自架 Discord 機器人。核心提供原生 Embed 互動面板音樂播放（DAVE 端對端加密語音路徑 + FFmpeg Opus），並內建五項預設停用的 Milestone 2 選配模組：多供應商 AI 綁定頻道與討論串工作區、Google Nano Banana 圖片生成與編輯、僅限擁有者的 SMTP/IMAP 私訊郵件橋接、私有 `#inbox` 第二大腦與 `/recall` 檢索、以及唯讀 Orca 開發狀態橋接；資料保存於 SQLite（Schema v5），支援指令內持久化頻道綁定、私人互動 UI v2 面板，並完整支援繁體中文、English、日本語三語系。
+**EchoBrain** 是一款以 MIT 授權、採 Python 與 Nextcord 3.2.0 打造的自架 Discord 機器人。核心提供原生 Embed 互動面板音樂播放（DAVE 端對端加密語音路徑 + FFmpeg Opus），並內建五項預設停用的 Milestone 2 選配模組：多供應商 AI 綁定頻道與討論串工作區、Google Nano Banana 圖片生成與編輯、僅限擁有者的 SMTP/IMAP 私訊郵件橋接、私有 `#inbox` 第二大腦與 `/recall` 檢索、以及唯讀 Orca 開發狀態橋接；資料保存於 SQLite（Schema v6），支援指令內持久化頻道綁定、私人互動 UI v2 面板，並完整支援繁體中文、English、日本語三語系。
 
 ## 核心亮點
 
 - **安全優先預設**：五項 Milestone 2 模組（`ai`、`image`、`dotmail`、`knowledge`、`dev_bridge`）預設全數停用（`false`）。強化版 Docker Compose 以非 root（`10001:10001`）、唯讀根檔案系統、`cap_drop: [ALL]`、`no-new-privileges` 執行，無須開放任何入站連接埠。
-- **Discord 指令內持久化綁定（SQLite v5）**：直接透過 `/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）在 Discord 內管理頻道綁定，跨模組衝突自動防護並提供私人設定面板（`dotmail` 維持僅限擁有者私訊的 `/dotbind`）。
+- **Discord 指令內持久化綁定（SQLite v6）**：直接透過 `/music`、`/ai`、`/inbox`、`/orca`（`bind | unbind | status`）在 Discord 內管理頻道綁定，跨模組衝突自動防護並提供私人設定面板（`dotmail` 維持僅限擁有者私訊的 `/dotbind`）。
 - **私人互動 UI v2**：為 `/lang`、各模組綁定狀態面板與 `/recall` 分頁卡片（支援 `🧠` 私密 AI 討論）提供操作人綁定的私人互動介面，並全面升級音樂、AI 與郵件卡片操作按鈕。
 - **原生 Discord 音樂面板**：支援 YouTube、Bilibili 與伺服器隔離的本機音訊，透過 Nextcord 3.2.0 的 DAVE 語音路徑播放。
 - **多 AI 工作區與綁定頻道**：透過 LiteLLM 整合 `OpenAI`、`Gemini`、`Claude`、`DeepSeek`、`Ollama`，支援討論串／擁有者私訊 `/workspace` 或共享 `/ai bind` 頻道。
@@ -100,14 +100,15 @@
 | --- | --- |
 | `/dotbind` | 查看收件地址，可在第一則訊息前先暫停（🔓），或啟用及恢復（📌）。請在 90 秒內確認。若要手動綁定，設為 `DOTMAIL_AUTO_BIND=false`。 |
 | `/dot` 或 `dot:<內容>` | 即使已暫停或使用 AI，仍可單次寄信（1–4000 字）。保留前綴 `dot:` 永不轉送 AI。 |
-| `/workspace` | 已啟用 AI 時可直接切換至 AI。封存後轉寄仍暫停，用 `/dotbind` 可切回郵件。 |
+| `/workspace` | 已啟用 AI 時可切換至 AI。切換期間後續私訊會等待。若建立失敗或封存工作區，自動寄件會維持暫停，用 `/dotbind` 可恢復。 |
 
 SQLite 會保留暫停和模式選擇，重啟後仍有效。暫停只影響自動寄件。停用模組或改變擁有者、寄件信箱、目標信箱、SMTP／IMAP 主機或主旨前綴，會解除有效的郵件綁定，需用 `/dotbind` 恢復。單獨更換應用程式密碼不影響綁定。
 
-- **寄送狀態**會在權限允許時由 📨 轉為 ✅ 或 ⚠️，僅失敗時另發文字。SMTP 不會自動重寄，結果不明時請先檢查寄件備份。
+- **寄送狀態**會在權限允許時由 📨 轉為 ✅ 或 ⚠️，僅失敗時另發文字。SMTP 不會自動重寄，結果不明時請先檢查寄件備份。反應延遲不會改變訊息與回覆的寄送順序。
 - **Discord Reply** 指定橋接訊息時，會沿用該封信的主旨和有效 Message-ID，即使已有較新信件或已過期也適用。找不到對應信件則另開新串。未指定 Reply 時，距最近成功往來不超過 24 小時才會自動接續。寄件固定送至目標信箱，忽略 `Reply-To`。
 - **收信**精確核對 `From` 是否為 `DOT_TARGET_EMAIL`，並要求主旨去掉 `Re:` 後以 `DOT_SUBJECT` 開頭。`DOT_SUBJECT_OPTIONAL=true` 僅取消主旨前綴限制。信件以聊天文字和時間小字送至擁有者私訊，不觸發提及通知。超過 1950 字附上可用 Reply 回覆的 `.txt`。舊提醒卡片按鈕仍可使用。
-- **IMAP** 先唯讀掃描 `INBOX` 積信，每批 20 封，每封須小於 1 MiB。Python 3.12–3.13 可用 IDLE，收到變動通知或滿 4 分鐘時重新連線。不支援或故障時改為每 `DOTMAIL_POLL_SECONDS` 秒輪詢（預設 20 秒），重連後再試 IDLE。持久化 UID 與 Message-ID 防止重複投遞，私訊失敗含首次最多嘗試 3 次。
+- **IMAP** 先唯讀掃描 `INBOX` 積信，每批 20 封，每封須小於 1 MiB。Python 3.12–3.13 可用 IDLE，收到變動通知或滿 4 分鐘時重新連線。不支援或故障時改為每 `DOTMAIL_POLL_SECONDS` 秒輪詢（預設 20 秒），重連後再試 IDLE。以持久化的 UID 與 Message-ID 過濾重複郵件。
+- **私訊投遞**含首次最多嘗試 3 次。Discord 回傳訊息 ID 後，機器人先把回執存入 SQLite。若更新出箱狀態失敗，重啟後也只補寫回執，不會重發該則私訊。若連第一筆回執都無法寫入，機器人會暫停後續投遞，從記憶體重試寫入。若 Discord 已送達但回應遺失，或機器人在回執存入磁碟前停止，仍可能重複投遞。
 
 #### 6. 第二大腦私有收件匣（`knowledge`）
 設定 `ENABLE_KNOWLEDGE=true`。可選擇於 `.env` 預填 `INBOX_GUILD_ID` 與 `INBOX_CHANNEL_ID`（須成對填寫或皆留空），或直接於 Discord 私有頻道執行 `/inbox bind`。
@@ -218,7 +219,7 @@ python -m echobrain
 | --- | --- | --- |
 | `DISCORD_TOKEN` | *（必填）* | Discord 機器人權杖。 |
 | `DEFAULT_LOCALE` | `zh-TW` | 預設語系（`zh-TW`、`en-US`、`ja`）。 |
-| `DATA_DIR` | `data` | SQLite 資料庫目錄（`echobrain.sqlite3`，啟動自動遷移至 Schema v5）。 |
+| `DATA_DIR` | `data` | SQLite 資料庫目錄（`echobrain.sqlite3`，啟動自動遷移至 Schema v6）。 |
 | `MEDIA_DIR` | `media` | 各伺服器本機音檔根目錄（`MEDIA_DIR/<GUILD_ID>/`）。 |
 | `OWNER_DISCORD_ID` | *（空）* | 機器人擁有者的 Discord 數字 ID（`dotmail`、`dev_bridge`、`/orca`、私訊 `/workspace` 必填）。 |
 | `ENABLE_AI` | `false` | 啟用 `/ai` 頻道綁定、`/workspace`、✨ AI 氛圍選歌與 `/recall` 🧠 討論。 |
@@ -235,7 +236,7 @@ python -m echobrain
 
 ## 離線測試與封裝
 
-測試套件共含 **191 項離線測試**，涵蓋核心音樂、SQLite v1–v5 遷移、Milestone 2 整合、持久化頻道綁定與 UI v2 互動面板。測試使用合成音檔與模擬 Discord / CDN 回應，並由 `pytest-socket` 限制連線於 loopback 與本機 socket：
+測試套件共含 **203 項離線測試**，涵蓋核心音樂、SQLite v1–v6 遷移、Milestone 2 整合、持久化頻道綁定與 UI v2 互動面板。測試使用合成音檔與模擬 Discord / CDN 回應，並由 `pytest-socket` 限制連線於 loopback 與本機 socket：
 
 ```sh
 python -m pytest -q
@@ -255,7 +256,7 @@ python -m pip wheel --no-deps . -w dist
 - **單一執行個體**：同一資料庫與信箱請僅執行一個執行個體（特別是啟用 `dotmail` 時）。
 - **Docker 內的 Ollama**：容器內的 `127.0.0.1` 指向容器自身，請將 `OLLAMA_URL` 改為宿主機或 Docker 網路位址。
 - **暫存空間與對外連線**：`compose.yaml` 預設掛載 256 MiB 的 `/tmp` tmpfs，多伺服器同時播放時請依需求調大。無需開放入站埠，但須允許 Discord HTTPS、Gateway、語音 UDP 與所選平台 / AI / 郵件服務的對外連線。
-- **升級至 Schema v5**：升級前請先停機備份資料庫，並確認 Python 的 SQLite 支援 FTS5；首次啟動會自動遷移至 `user_version = 5`（原有語系、歌單、對話與選填環境收件匣設定均保留）。若自 v0.1 升級，請在擁有者私訊重新執行 `/workspace` 以恢復私訊 AI 回覆。
+- **升級至 Schema v6**：升級前請先停機備份資料庫，並確認 Python 的 SQLite 支援 FTS5；首次啟動會自動遷移至 `user_version = 6`（原有語系、歌單、對話與選填環境收件匣設定均保留）。若自 v0.1 升級，請在擁有者私訊重新執行 `/workspace` 以恢復私訊 AI 回覆。
 - **平台播放限制**：YouTube / Bilibili 若遇登入要求、年齡／區域限制、DRM 或來源格式異動可能無法播放，可改用本機音檔或 `--demo` 驗證。
 
 ---

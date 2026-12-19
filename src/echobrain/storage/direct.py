@@ -1,6 +1,7 @@
 """Persistent owner DM routing. Route changes share the DM workspace lock."""
 
 import asyncio
+from contextlib import asynccontextmanager
 
 import nextcord as nc
 
@@ -35,11 +36,25 @@ class Direct:
     def __init__(self, db):
         self.db = db
         self.lock = asyncio.Lock()
+        self._pause_pending = False
+
+    @asynccontextmanager
+    async def switch_to_ai(self, ix):
+        # Fail closed even if cancelled while waiting for the current DM handler.
+        self._pause_pending = True
+        async with self.lock:
+            if (await self.get(ix.user.id))[0] != "ai":
+                await self.set(ix, "off")
+            self._pause_pending = False
+            yield
 
     async def get(self, owner):
         rows = await self.db.execute_fetchall(
             "SELECT mode,channel,account,since FROM dm_route WHERE owner=?", (owner,)
         )
+        # A cancelled lock waiter must also look paused to the /dotbind panel.
+        if self._pause_pending and (not rows or rows[0][0] != "ai"):
+            return ("off", None, None, 0)
         return tuple(rows[0]) if rows else ("unset", None, None, 0)
 
     async def configure(self, owner, mail):
@@ -63,6 +78,8 @@ class Direct:
             "INSERT OR REPLACE INTO dm_route(owner,channel,mode,account,since) VALUES(?,?,?,?,?)",
             (ix.user.id, ix.channel.id, mode, account, ix.id),
         )
+        if mode == "mail":
+            self._pause_pending = False
 
     async def claim(self, msg, mode, account=None, *, auto_bind=False):
         # The gateway can replay a message across a reconnect or a route change.

@@ -224,26 +224,30 @@ class AI(commands.Cog):
     @direct("workspace", guild=True)
     @managed
     async def workspace(self, ix: nc.Interaction):
-        await ix.response.defer(ephemeral=True)
-        t = await personal(self.bot, ix)
         key = self.interaction_key(ix)
-        if (
-            not key
-            or (key[0] and not isinstance(ix.channel, nc.Thread))
-            or (
-                key[0]
-                and ix.channel.owner_id != ix.user.id
-                and not ix.channel.permissions_for(ix.user).manage_threads
-            )
-        ):
-            return await ix.edit_original_message(content=t("workspace_only"))
-        async with self.locks[key]:
+        if key and not key[0]:
+            # Reserve the owner DM before deferring or looking up the locale.
+            guard = self.direct.switch_to_ai(ix)
+        else:
+            await ix.response.defer(ephemeral=True)
+            t = await personal(self.bot, ix)
+            if (
+                not key
+                or not isinstance(ix.channel, nc.Thread)
+                or (
+                    ix.channel.owner_id != ix.user.id
+                    and not ix.channel.permissions_for(ix.user).manage_threads
+                )
+            ):
+                return await ix.edit_original_message(content=t("workspace_only"))
+            guard = self.locks[key]
+        async with guard:
+            if not key[0]:
+                await ix.response.defer(ephemeral=True)
+                t = await personal(self.bot, ix)
             try:
                 if self.bindings.get(key[0], "ai", key[1]):
                     return await ix.edit_original_message(content=t("shared_active"))
-                if not key[0] and (await self.direct.get(ix.user.id))[0] != "ai":
-                    # If pinning the workspace fails, leave forwarding paused.
-                    await self.direct.set(ix, "off")
                 ws = await self.workspace_for(key) or Workspace(
                     ix.user.id, self.bot.settings.model, "", None, False
                 )
